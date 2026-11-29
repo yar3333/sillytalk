@@ -13,6 +13,9 @@
  * The frontend is placed at <root>/frontend/dist/frontend/browser — the first
  * candidate backend/src/index.ts looks for — so the server finds it unchanged.
  *
+ * backend/dist is pruned first: tsc leaves the compiled output of deleted sources
+ * where it is, so without this the package would keep shipping dead modules.
+ *
  * Usage: node scripts/package-npm.mjs
  */
 import fs from "fs";
@@ -20,6 +23,7 @@ import path from "path";
 import { fileURLToPath } from "url";
 
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const srcDir = path.join(rootDir, "backend", "src");
 const distDir = path.join(rootDir, "backend", "dist");
 const browserDir = path.join(rootDir, "frontend", "dist", "frontend", "browser");
 const outDir = path.join(rootDir, "release", "sillytalk");
@@ -33,6 +37,51 @@ for (const dir of required) {
 }
 
 const rootManifest = JSON.parse(fs.readFileSync(path.join(rootDir, "package.json"), "utf-8"));
+
+// tsc writes; it never removes the output of a source file that was deleted or
+// renamed. A dist built up across refactors therefore keeps the compiled ghosts of
+// domains that are gone — the old generator backends, the former service names —
+// and this script would ship every one of them. Drop a compiled artifact whose
+// TypeScript source no longer exists, and the folder the deletions leave empty.
+// Anything else in dist is not tsc's output (a runtime asset a copy step put there,
+// for instance) and stays exactly where it is.
+const COMPILED_SUFFIXES = [".js", ".js.map", ".d.ts", ".d.ts.map"];
+const SOURCE_SUFFIXES = [".ts", ".tsx"];
+
+function staleCompiledFiles(dir) {
+  const stale = [];
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const file = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      stale.push(...staleCompiledFiles(file));
+      continue;
+    }
+    const suffix = COMPILED_SUFFIXES.find((s) => entry.name.endsWith(s));
+    if (!suffix) continue;
+    const base = path.join(srcDir, path.relative(distDir, file).slice(0, -suffix.length));
+    if (!SOURCE_SUFFIXES.some((s) => fs.existsSync(base + s))) stale.push(file);
+  }
+  return stale;
+}
+
+function emptyDirs(dir) {
+  const found = [];
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue;
+    const child = path.join(dir, entry.name);
+    found.push(...emptyDirs(child));
+    if (fs.readdirSync(child).length === 0) found.push(child);
+  }
+  return found;
+}
+
+const stale = staleCompiledFiles(distDir);
+for (const file of stale) fs.rmSync(file);
+for (const dir of emptyDirs(distDir)) fs.rmdirSync(dir);
+if (stale.length > 0) {
+  console.log(`Pruned ${stale.length} stale file(s) from backend/dist — their sources are gone:`);
+  for (const file of stale) console.log(`  ${path.relative(distDir, file)}`);
+}
 
 fs.rmSync(outDir, { recursive: true, force: true });
 fs.mkdirSync(path.join(outDir, "bin"), { recursive: true });
@@ -71,7 +120,9 @@ const manifest = {
   keywords: ["ai", "chat", "characters", "llm", "image-generation"],
   author: "yar3333",
   license: "MIT",
-  repository: { type: "git", url: "https://github.com/yar3333/sillytalk" },
+  // The git+... form is what npm itself writes and what `npm pkg fix` corrects to;
+  // a bare https url makes every publish print "auto-corrected some errors".
+  repository: { type: "git", url: "git+https://github.com/yar3333/sillytalk.git" },
   engines: { node: ">=24" },
   dependencies: {
     cors: "^2.8.5",
