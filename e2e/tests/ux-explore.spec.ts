@@ -1004,7 +1004,7 @@ test('UX 16: a picture opens the lightbox; its reference set is its own', async 
   await setPlan({
     name: 'the circle again',
     description: 'The same red circle, kept from the first picture',
-    prompt: 'the same red circle, the first reference image shows it',
+    prompt: 'the same red circle, <image1> shows it',
     refs: [1],
   });
   await askForPicture(page, 'the same circle again');
@@ -1054,7 +1054,7 @@ test('UX 17: a person is drawn from their own pictures, never from their name', 
   // binds it to her — and not one word that could be her name.
   const sent = comfy?.prompts() ?? [];
   const prompt = sent[sent.length - 1] ?? '';
-  expect(prompt).toContain('the first reference image shows the woman in the green coat');
+  expect(prompt).toContain('<image1> shows the woman in the green coat');
   expect(prompt.toLowerCase()).not.toContain('alice');
   expect((comfy?.uploads() ?? []).length).toBeGreaterThan(0);
 });
@@ -1497,7 +1497,7 @@ test('UX 21: a character shares a picture of its own — by id and by request', 
   // binds it to her, and not one word that could be her name.
   const sent = (comfy?.prompts() ?? []).slice(jobsBefore);
   expect(sent).toHaveLength(1);
-  expect(sent[0]).toContain('the first reference image shows the woman in the green coat');
+  expect(sent[0]).toContain('<image1> shows the woman in the green coat');
   expect(sent[0].toLowerCase()).not.toContain('alice');
   expect((comfy?.uploads() ?? []).length).toBeGreaterThan(0);
 });
@@ -1521,7 +1521,7 @@ test('UX 22: the reference set of a picture is edited in its own dialog', async 
   await setPlan({
     name: 'the second',
     description: 'The same circle again',
-    prompt: 'the same circle, the first reference image shows it',
+    prompt: 'the same circle, <image1> shows it',
     refs: [1],
   });
   await askForPicture(page, 'the same circle again');

@@ -376,6 +376,8 @@ export class TextGenerationService {
         role: "system",
         content:
           "Translate the image generation prompt text into English. " +
+          "A tag of the form <imageN> names a reference picture the generator loads, not a word: " +
+          "keep every such tag exactly as written. " +
           "Return only the translation, without quotes or explanations.",
       },
       { role: "user", content: text },
@@ -399,6 +401,8 @@ export class TextGenerationService {
             "detail it mentions; put the subject and the action first, then the setting, the lighting, " +
             "the mood and the style; you may add details that make the picture better, but never people, " +
             "events or objects the text does not imply. " +
+            "A tag of the form <imageN> names a reference picture the generator loads: keep every such " +
+            "tag exactly as written and keep it attached to the part of the scene it names. " +
             "Answer with the prompt itself: a flowing description of the scene, no lists, no quotes, " +
             'no preamble, no "image of".',
         },
@@ -586,7 +590,9 @@ export class TextGenerationService {
             "only a visual description and the reference images it is given.\n" +
             "Answer with ONE JSON object and nothing else:\n" +
             '{"name": "2-5 english words naming the picture", ' +
-            '"prompt": "the image generation prompt, in english, 1-3 sentences: subjects, action, setting, lighting, style", ' +
+            '"prompt": "the image generation prompt, in english, 1-3 sentences: subjects, action, ' +
+            'setting, lighting, style — with a <imageN> tag wherever a part of the picture comes from ' +
+            'a reference picture", ' +
             '"orientation": "square | portrait | landscape", ' +
             '"refs": [numbers of the pictures below to draw from], ' +
             '"cast": [the ids of the people who appear in the picture], ' +
@@ -600,7 +606,13 @@ export class TextGenerationService {
             "scene or several people side by side, square otherwise;\n" +
             "- NEVER write a person's name in the prompt. Call a person by how they look " +
             '(the "look" line of their cast entry: "the red-haired woman in a green coat") or by their ' +
-            'reference picture ("the woman from the first reference image");\n' +
+            'reference picture ("the woman from <image3>");\n' +
+            "- a reference picture is named inside the prompt by a TAG of the form <image1>, <image2> " +
+            "and so on, numbered by the list below — the app renumbers them to the order the generator " +
+            "actually receives them in, so a tag must always name a picture of that list and never a " +
+            "number of its own; use a tag wherever a part of the picture comes from a reference " +
+            '(\"the woman from <image2> holds the cup from <image1> against the harbour of <image5>\"), ' +
+            "and name every picture you tag in refs;\n" +
             "- for every person you show, put their cast id in cast and give the exact noun phrase you used;\n" +
             `- refs: at most ${maxRefs} numbers from the list below. Every person you show must get their ` +
             "face from a picture: a conversation picture whose \"shows:\" line names that person is the " +
@@ -617,7 +629,7 @@ export class TextGenerationService {
             `The picture to make, in words:\n${input.description}\n\n` +
             (input.context ? `${input.context}\n\n` : "") +
             `People in this conversation:\n${TextGenerationService.renderCast(input.cast ?? [])}\n\n` +
-            `Pictures to draw from:\n${TextGenerationService.renderPictures(input.images, input.omittedPictures)}`,
+            `Pictures to draw from — name one in the prompt as <imageN>, where N is its # number:\n${TextGenerationService.renderPictures(input.images, input.omittedPictures)}`,
         },
       ],
       input.signal,

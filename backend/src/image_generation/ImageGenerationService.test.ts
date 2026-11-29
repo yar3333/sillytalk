@@ -620,6 +620,24 @@ describe("background image jobs", () => {
     expect(comfy.jobs[0].refBytes).toEqual([1]);
   }, 30000);
 
+  it("renumbers the reference tags of a prompt when a reference did not make the run", async () => {
+    await images.refreshAvailableGenerators([comfyGen(comfy)]);
+    fs.mkdirSync(PathHelper.chatDir(jobChatId), { recursive: true });
+    fs.writeFileSync(imageFile(jobChatId, "a-second-reference.png"), "x");
+    const r = await runJob("job-ref-tags.png", {
+      // the sentence names slot 1 (whose file is gone) and slot 2 (the file that
+      // is really there)
+      prompt: "the cup from <image1> on the table from <image2>",
+      refs: [`${jobChatId}/gone-reference.png`, imageId(jobChatId, "a-second-reference.png")],
+    });
+    expect(r.status).toBe("ok");
+    // one part reached the server, so it IS slot 1 — and the prompt says so,
+    // while the tag of the absent picture is gone instead of describing the one
+    // that took its place
+    expect(comfy.jobs[0].refs).toEqual(["a-second-reference.png"]);
+    expect(comfy.jobs[0].prompt).toBe("the cup from on the table from <image1>");
+  }, 30000);
+
   it("refuses an id that points outside the data folders", async () => {
     await images.refreshAvailableGenerators([comfyGen(comfy)]);
     const job = images.startImageJob({ id: "../../escaped.png", prompt: "p", refs: [] });

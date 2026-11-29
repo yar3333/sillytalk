@@ -422,6 +422,16 @@ backend/               Express API; also serves the built frontend
                        every folder writes its pictures through it — a chat, a
                        persona, a character — so a picture reads the same way
                        wherever it came from; there is no second slugifier),
+                       PictureRefTag.ts (of(slot) / renumber(prompt, replace) —
+                       THE one spelling of a reference tag: `<imageN>` names the
+                       encoder slot a reference picture is loaded into, which is
+                       how a model like Qwen-Image ties a clause of the prompt to
+                       a picture it was handed. The app owns the order, so the tag
+                       is written in one numbering (the catalogue the planner saw)
+                       and renumbered twice on the way — by finishPlan to the slot
+                       the picture really lands in, and by the run when a reference
+                       did not make it; a tag whose picture is absent is replaced,
+                       never left pointing at a slot that holds something else),
                        HttpHelper.ts (sendImage — the file
                        streaming and the picture-format guard isImage, both a
                        routes-layer concern; every file response of the app
@@ -860,8 +870,9 @@ override the individual folders; `SILLYTALK_LISTEN` overrides the listen address
   which is what the picture planner is asked for and what assembles the final list. Before a job
   starts the service cuts the references to `driver.maxRefs`, so a model with fewer slots uses
   the pictures it can take instead of failing the job (the cast anchors come first and one per
-  person before anybody's second, so a cut drops scenery before it drops a face, and the ordinals
-  of the binding sentence stay true for what survives); the driver keeps its own refusal as the
+  person before anybody's second, so a cut drops scenery before it drops a face, and the `<imageN>`
+  tags of the prompt are renumbered to the slots that survive, see the tag rule below); the driver
+  keeps its own refusal as the
   safety net for a caller that drove it past the probe.
   Which GPU draws the picture is decided by the plugin from the memory free at the moment the job
   arrives — the one moment that can know it; a device in a config file is a guess about a future the
@@ -1106,14 +1117,28 @@ override the individual folders; `SILLYTALK_LISTEN` overrides the listen address
     usually smaller than the cast of a group chat, so a second view of one face must not cost
     another person theirs), then the pictures the model picked, deduped and cut to
     `ImageGenerationService.maxReferenceCount()` — appends the binding sentence `Reference images:
-    the first reference image shows the woman in the green coat — draw them with exactly the same
+    <image1> shows the woman in the green coat — draw them with exactly the same
     face, hair and outfit; …`, forces the prompt through `ensureEnglishPrompt` (a plan is asked for
     English, but a request written in the user's language pulls a model into that language) and
     rewrites any name the model still wrote into that noun phrase
     (`describePeople`). The generator therefore sees **no proper names** and always knows what each
-    of its input pictures is for; the reference order is what makes "the first reference image" true
+    of its input pictures is for; the reference order is what makes the tags of the prompt true
     (the driver sends the parts in that order, under their own file names, and the plugin's workflow
     feeds them to its loader nodes in it).
+  - **A reference is named inside a prompt by a `<imageN>` tag, and N is the SLOT**
+    (`shared/PictureRefTag.ts`). A model like Qwen-Image (up to 10 references) does not read "the
+    first reference image" as a pointer — the tag is the mechanism that ties a clause of the
+    sentence to a picture (`the woman from <image1> holds the cup from <image2> against the harbour
+    of <image3>`), so a prompt that never tags anything draws its references poorly or not at all.
+    The numbering is the app's, never the model's: the planner is shown the catalogue and tags by
+    ITS numbers, `finishPlan` rewrites each tag to the slot the picture really lands in, and the run
+    does it again when the generator takes fewer references than the plan asked for or a file is
+    gone (`ImageGenerationService.resolveRefs`) — so the invariant a generator can rely on is **a tag
+    always names a slot that is really loaded**. A picture that did not survive has no slot: its tag
+    becomes what that picture SHOWS (`ReplyService.tagFallback` — the row's description, or the
+    plan's phrase for the person it was the face of), never the number of the picture that took its
+    place. `translatePrompt` and `tunePrompt` are both told to leave a `<imageN>` tag exactly as
+    written, because the English pass of a hand-written prompt would otherwise translate it away.
   - **What is NOT remembered:** nothing says who stands on a picture. There is no
     `depicts` column, no `PictureFacts.depicts`, no `setMessageDepicts` and no
     `ImageMetaService.repointDepicts` — a picture's `description` already says what
@@ -1139,8 +1164,9 @@ override the individual folders; `SILLYTALK_LISTEN` overrides the listen address
   **storage** rule — what a stored id may point at; serving a file over HTTP is stricter, see the
   next bullet.
   `ChatMessage.images` holds ids, the picture row's `refs` holds ids, the generator receives
-  absolute paths resolved by `ImageGenerationService.resolveRefPaths` (references whose file is gone
-  are dropped, not passed as junk), and the browser loads a picture through the one
+  absolute paths resolved by `ImageGenerationService.resolveRefs` (references whose file is gone
+  are dropped, not passed as junk, and each survivor keeps the position it held so the `<imageN>`
+  tags of the prompt can follow it), and the browser loads a picture through the one
   id-addressed route `GET /api/media?path=<id>` (`ApiService.mediaUrl(id)`). File names are
   human-readable English, written by the ONE helper `shared/PictureName.ts` — `fileName(nameHint,
   fallback, extension)` slugs the hint (transliterates Cyrillic, keeps up to five leading words,
@@ -1289,8 +1315,11 @@ override the individual folders; `SILLYTALK_LISTEN` overrides the listen address
   `kind` — `"generated"` (keep/create the generation fields, source `manual` when it had none) or
   `"file"` (drop them from the row, or the prompt would come back on the next read). An empty prompt
   is a real edit — the picture then has nothing to redraw from. `refs` — the picture ids the saved
-  prompt names in order (each must resolve with `PathHelper.resolveImageId`), because a prompt that
-  says "the first reference image shows …" is only true together with its pictures.
+  prompt names in order (each must resolve with `PathHelper.resolveImageId`), because a prompt whose
+  `<image1>` names a picture is only true together with its pictures — and saving a set that dropped
+  or reordered a picture **renumbers the tags of the prompt** with it (`ReplyService.editPicture`;
+  a picture whose set was never numbered is left alone, because such a prompt was written against
+  the list the user is saving now).
   `POST /api/chats/:id/messages/:messageId/replace-image`
   (body `{ image, data }`) replaces one picture of the line with a file the user picked — the old
   picture keeps its
@@ -1713,8 +1742,8 @@ that needs the databases resolves them here — the one place allowed to.
   picture the app already holds gives its existing id back rather than a copy). Taking one out says
   only that THIS prompt no longer draws from it — the file and every other picture naming it are
   untouched. "Prompt and references" fills the prompt and those pictures together and Save writes
-  both, because a prompt that says "the first reference image
-  shows the woman in the green coat" is only true with its pictures.
+  both, because a prompt whose `<image1>` shows the woman in the green coat
+  is only true with its pictures.
   **The two fields are in the order of the two stages**: the description first — it is the idea, the
   picture's caption (readable and correctable only here, since the chat prints nothing under a
   picture) and the input of the prompt below — and the prompt under it, because that

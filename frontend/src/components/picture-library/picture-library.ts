@@ -6,7 +6,7 @@ import { PictureLibraryStore } from '../../services/picture-library-store';
 import { UiStore } from '../../services/ui-store';
 
 // The same references in the same order — the order is what the prompt counts
-// ("the first reference image, the second…"), so it is part of the comparison.
+// ("the first one is <image1>, the second <image2>…"), so it is part of the comparison.
 function sameList(a: string[], b: string[]): boolean {
   return a.length === b.length && a.every((x, i) => x === b[i]);
 }

@@ -30,8 +30,8 @@ import { UiStore } from '../../services/ui-store';
 // ImageStore.pictureEdit (the row opens the dialog), so the dialog is a thin
 // view over the stores.
 
-// The same pictures in the same order — the order matters: the prompt names
-// them "the first reference image, the second…".
+// The same pictures in the same order — the order matters: the prompt names them
+// by their slot, <image1> for the first of them, <image2> for the second.
 function sameList(a: string[], b: string[]): boolean {
   return a.length === b.length && a.every((x, i) => x === b[i]);
 }
@@ -147,7 +147,9 @@ const ORIENTATIONS: ComfyUiOrientation[] = ['square', 'portrait', 'landscape'];
           </div>
           <div class="dialog-hint">
             The picture is redrawn from this prompt by the ↻ button on the card, and again
-            afterwards whenever the card is regenerated.
+            afterwards whenever the card is regenerated. A reference picture is named inside the
+            prompt by a tag — &lt;image1&gt; is the first picture of the reference set below,
+            &lt;image2&gt; the second — so a clause can say what it draws from which.
           </div>
           <!-- The shape is the picture's own, not the generator's: "Prompt and
                references" picks it from what the description shows and the user
@@ -161,9 +163,10 @@ const ORIENTATIONS: ComfyUiOrientation[] = ['square', 'portrait', 'landscape'];
               }
             </select>
           </label>
-          <!-- The reference set is the prompt's own: the prompt counts these
-               pictures ("the first reference image shows …"), so editing them is
-               an edit of what the prompt means and it saves together with it.
+          <!-- The reference set is the prompt's own: the prompt names these
+               pictures by their slot (<image1> is the first chip below), so
+               editing them is an edit of what the prompt means and it saves
+               together with it.
                Removing one drops it from THIS picture's set only — the file and
                every other picture that names it are untouched. A picture of the
                data folder is picked from the same catalog the "from a file" kind
@@ -211,7 +214,8 @@ const ORIENTATIONS: ComfyUiOrientation[] = ['square', 'portrait', 'landscape'];
             </div>
           </div>
           <div class="dialog-hint">
-            The prompt names these pictures in this order (the first reference image, the second…),
+            The prompt names these pictures in this order (&lt;image1&gt; is the first of them,
+            &lt;image2&gt; the second),
             so they are saved with it — a redraw keeps the same faces. Taking one out changes only
             this picture; a picture added from disk is saved into this chat's folder and reused
             when you already have exactly that one.
@@ -272,7 +276,7 @@ export class PictureDialog implements OnInit {
   // references" and correctable here; the ↻ redraw reuses it.
   readonly orientation = signal<ComfyUiOrientation>('square');
   readonly orientations = ORIENTATIONS;
-  // The pictures the prompt names in order ("the first reference image shows
+  // The pictures the prompt names in order ("the first one is <image1>
   // …"). They belong to the prompt: saving one without the rest would redraw
   // something else, so "Prompt and references" fills them, the user edits them
   // here, and Save writes them back with the prompt.

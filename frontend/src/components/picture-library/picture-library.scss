@@ -341,8 +341,8 @@ select {
   }
 }
 
-/* the reference set the saved prompt names, in the order the prompt counts them
-   (the same read of "the first reference image…" the chat card shows) */
+/* the reference set the saved prompt names, in the order of its <imageN> tags
+   (the same read of "<image1>, <image2>…" the chat card shows) */
 .refs {
   display: flex;
   flex-wrap: wrap;

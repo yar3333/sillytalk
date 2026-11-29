@@ -214,9 +214,9 @@ export class ImageStore {
         kind: edit.kind,
         ...(edit.kind === 'generated' ? { prompt: edit.prompt ?? '' } : {}),
         ...(edit.kind === 'generated' && edit.orientation ? { orientation: edit.orientation } : {}),
-        // The references travel with the prompt that names them ("the first
-        // reference image shows …"), so a picture redrawn later draws the same
-        // face rather than a new one.
+        // The references travel with the prompt that names them by their slot
+        // (<image1> is the first of them), so a picture redrawn later draws the
+        // same face rather than a new one.
         ...(edit.kind === 'generated' && edit.refs ? { refs: edit.refs } : {}),
         ...(edit.kind === 'file' && edit.imageId && edit.imageId !== target
           ? { repointTo: edit.imageId }

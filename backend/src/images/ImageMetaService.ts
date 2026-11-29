@@ -306,8 +306,8 @@ export class ImageMetaService {
     if (second) this.set(firstId, second);
   }
 
-  // Points every reference list at a renamed picture, so a prompt that says
-  // "the first reference image shows …" keeps naming a picture that exists.
+  // Points every reference list at a renamed picture, so a prompt whose
+  // `<imageN>` tag names it keeps naming a picture that exists.
   repointRefs(fromId: string, toId: string): void {
     this.repointList("refs", ImageMetaService.pairMap(fromId, toId));
   }

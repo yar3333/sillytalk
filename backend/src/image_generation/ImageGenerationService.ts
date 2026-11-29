@@ -5,6 +5,7 @@ import { Model } from "../configuration/Model";
 import { PathHelper } from "../shared/PathHelper";
 import { ImageGenerationRecord, PictureOrientation } from "../shared/ImageMeta";
 import { FileFacts } from "../shared/FileFacts";
+import { PictureRefTag } from "../shared/PictureRefTag";
 import { ImageMetaService } from "../images/ImageMetaService";
 import { ConfigurationService } from "../configuration/ConfigurationService";
 import { createToken } from "../di";
@@ -240,9 +241,18 @@ export class ImageGenerationService {
         // made for the strongest available one and this may be the weaker one
         // (or a reference file may have disappeared). The extras are dropped in
         // order, so what stays are the references the caller listed first.
-        const refPaths = ImageGenerationService.resolveRefPaths(refs).slice(0, Math.max(0, driver.maxRefs));
+        const taken = ImageGenerationService.resolveRefs(refs).slice(0, Math.max(0, driver.maxRefs));
+        const refPaths = taken.map((r) => r.path);
+        // A tag of the prompt names a SLOT, so a reference this run could not
+        // take moves the slots of the ones behind it: the survivors are
+        // renumbered to where they really arrive and a tag whose picture is
+        // absent is dropped rather than left describing its replacement.
+        const text = PictureRefTag.renumber(prompt, (n) => {
+          const at = taken.findIndex((r) => r.from === n);
+          return at >= 0 ? PictureRefTag.of(at + 1) : "";
+        });
         const shape = orientation ?? "square";
-        await driver.run(prompt, refPaths, temp, shape, (ctrl) => {
+        await driver.run(text, refPaths, temp, shape, (ctrl) => {
           entry.aborts.push(ctrl);
         });
         if (entry.cancelled) {
@@ -378,11 +388,17 @@ export class ImageGenerationService {
     return best;
   }
 
-  // Resolves reference image ids to the absolute paths of the files that exist.
-  private static resolveRefPaths(refIds: string[]): string[] {
-    return refIds
-      .map((id) => PathHelper.resolveImageId(id))
-      .filter((p): p is string => p !== null && fs.existsSync(p));
+  // The references that can actually go to the generator, each with the
+  // position (1-based) it held in the caller's list: a prompt tag names a SLOT,
+  // so a reference whose file is gone shifts the slots of the ones behind it and
+  // the tags have to follow.
+  private static resolveRefs(refIds: string[]): Array<{ from: number; path: string }> {
+    const taken: Array<{ from: number; path: string }> = [];
+    refIds.forEach((id, index) => {
+      const resolved = PathHelper.resolveImageId(id);
+      if (resolved && fs.existsSync(resolved)) taken.push({ from: index + 1, path: resolved });
+    });
+    return taken;
   }
 
   // enabled defaults to true — a generator without the field is on.

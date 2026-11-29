@@ -889,7 +889,7 @@ describe("requestPicture (a picture the user asked for in their own words)", () 
     const job = fake.started[0];
     // the face goes in as a reference, and the prompt says so in the same breath
     expect(job.refs).toEqual(["characters/alice/photo1.jpg"]);
-    expect(job.prompt).toContain("the first reference image shows the red-haired woman");
+    expect(job.prompt).toContain("<image1> shows the red-haired woman");
     expect(job.prompt).toContain("Style: watercolour");
     // the caption of the picture stays the user's own words — the request is
     // what the card says it shows, and that is all the app records about it
@@ -1134,7 +1134,7 @@ describe("requestUserTurnImage (the picture of the user's turn)", () => {
     // conversation's look instead of starting a new one
     expect(fake.started[0].prompt).toContain("the same harbour at night, moonlight");
     expect(fake.started[0].prompt).toContain(
-      "the first reference image is a picture from this conversation — keep its art style",
+      "<image1> is a picture from this conversation — keep its art style",
     );
     // and the card knows what it was drawn from, with its reference
     const card = chats.get(chat.id)!.messages[2];
@@ -1262,7 +1262,7 @@ describe("requestUserTurnImage (the picture of the user's turn)", () => {
     expect(job.prompt).not.toContain("Alice");
     expect(job.prompt).toContain("the red-haired woman leans on a pier rail at dusk");
     expect(job.prompt).toContain(
-      "the first reference image shows the red-haired woman — draw them with exactly the same face, hair and outfit",
+      "<image1> shows the red-haired woman — draw them with exactly the same face, hair and outfit",
     );
     // the row keeps the words the picture was drawn from; nothing separate
     // records who is on it — the caption and the folder the id names do that
@@ -1304,9 +1304,9 @@ describe("requestUserTurnImage (the picture of the user's turn)", () => {
     expect(textGeneration.stageOneInput?.cast.find((c) => c.ref === "char:alice")?.anchors).toEqual([2]);
     // the face goes first (the app's rule) and the picture the plan chose follows
     expect(fake.started[0].refs).toEqual([photoId, drawn]);
-    expect(fake.started[0].prompt).toContain("the first reference image shows the red-haired woman");
+    expect(fake.started[0].prompt).toContain("<image1> shows the red-haired woman");
     expect(fake.started[0].prompt).toContain(
-      "the second reference image is a picture from this conversation — keep its art style",
+      "<image2> is a picture from this conversation — keep its art style",
     );
   });
 
@@ -1337,7 +1337,7 @@ describe("requestUserTurnImage (the picture of the user's turn)", () => {
     // The plan named her and nothing else, so her own photo is what reaches the
     // generator: the face comes from a picture, not from a sentence about her.
     expect(fake.started[0].refs).toEqual([mine]);
-    expect(fake.started[0].prompt).toContain("the first reference image shows the skinny man");
+    expect(fake.started[0].prompt).toContain("<image1> shows the skinny man");
   });
 
   it("keeps the face when the generator has room for one reference only", async () => {
@@ -1400,8 +1400,72 @@ describe("requestUserTurnImage (the picture of the user's turn)", () => {
     expect(refs.some((id) => id.startsWith("characters/alice/"))).toBe(true);
     expect(refs.some((id) => id.startsWith("characters/bob/"))).toBe(true);
     // and the binding sentence names both, in the order the generator loads them
-    expect(fake.started[0].prompt).toContain("the first reference image shows the red-haired woman");
-    expect(fake.started[0].prompt).toContain("the second reference image shows the bearded man");
+    expect(fake.started[0].prompt).toContain("<image1> shows the red-haired woman");
+    expect(fake.started[0].prompt).toContain("<image2> shows the bearded man");
+  });
+
+  it("renumbers the reference tags of a plan to the slots the generator gets", async () => {
+    // A model like Qwen-Image reads a reference picture through a <imageN> tag
+    // naming its encoder slot. The planner writes those tags in the numbering of
+    // the catalogue it was shown, while the app assembles the real order (a face
+    // before a place) — so the tags have to follow the pictures they name.
+    const photo = path.join(PathHelper.characterDir("alice"), "photo1.jpg");
+    fs.writeFileSync(photo, "x");
+    const photoId = PathHelper.imageIdOf(photo);
+    const chat = newChat();
+    const harbour = chats.saveImage(chat.id, "data:image/png;base64,aGVsbG8=", { nameHint: "a harbour" });
+    chats.addImageMessage(chats.get(chat.id)!, harbour, { description: "a harbour at dusk" });
+    textGeneration.plan = {
+      name: "the woman at the harbour",
+      description: "a woman at the harbour",
+      // the catalogue was: 1 — the chat's harbour card, 2 — Alice's own photo
+      prompt: "the woman from <image2> stands at the harbour of <image1>",
+      orientation: "portrait",
+      refs: [1],
+      cast: ["char:alice"],
+      subjects: [{ ref: "char:alice", noun: "the red-haired woman" }],
+    };
+    reply.requestUserTurnImage(chat.id);
+    await flushJobs();
+
+    // her face went first, so both tags moved with their pictures
+    expect(fake.started[0].refs).toEqual([photoId, harbour]);
+    expect(fake.started[0].prompt).toContain("the woman from <image1> stands at the harbour of <image2>");
+    // and the binding sentence uses the same numbering, so the two halves of the
+    // prompt cannot disagree about what slot 1 is
+    expect(fake.started[0].prompt).toContain("<image1> shows the red-haired woman");
+    expect(fake.started[0].prompt).toContain("<image2> is a picture from this conversation");
+  });
+
+  it("says what a picture shows when a tagged reference did not survive the cut", async () => {
+    // The budget is the generator's, not the plan's: when the cut drops the
+    // picture a tag named, the tag cannot stay (it would describe the picture
+    // that took its slot) and cannot be silently deleted mid-sentence either.
+    fake.setMaxRefs(1);
+    const photo = path.join(PathHelper.characterDir("alice"), "photo1.jpg");
+    fs.writeFileSync(photo, "x");
+    const chat = newChat();
+    const harbour = chats.saveImage(chat.id, "data:image/png;base64,aGVsbG8=", { nameHint: "a harbour" });
+    chats.addImageMessage(chats.get(chat.id)!, harbour, { description: "a harbour at dusk" });
+    textGeneration.plan = {
+      name: "the woman at the harbour",
+      description: "a woman at the harbour",
+      prompt: "the woman from <image2> stands at the harbour of <image1>",
+      orientation: "portrait",
+      refs: [1],
+      cast: ["char:alice"],
+      subjects: [{ ref: "char:alice", noun: "the red-haired woman" }],
+    };
+    reply.requestUserTurnImage(chat.id);
+    await flushJobs();
+
+    // a familiar face beats a familiar place, so the harbour is the one that
+    // goes — and its tag becomes the sentence its row holds about it
+    expect(fake.started[0].refs).toEqual([PathHelper.imageIdOf(photo)]);
+    const prompt = fake.started[0].prompt;
+    expect(prompt).toContain("the woman from <image1>");
+    expect(prompt).toContain("the harbour of a harbour at dusk");
+    expect(prompt).not.toContain("<image2>");
   });
 
   it("forces a plan that answered in the request's language into English", async () => {
@@ -1564,6 +1628,35 @@ describe("editPicture", () => {
       description: "a fox at dawn",
       prompt: "a red fox at dawn",
     });
+  });
+
+  it("moves the reference tags of the prompt when the reference set changes", () => {
+    // A `<imageN>` tag counts the reference set, so taking the first picture out
+    // shifts every number the sentence uses — and the tag of the picture that
+    // left cannot stay behind naming the one that took its place.
+    const first = "chats/c1/first-111111.png";
+    const second = "chats/c1/second-222222.png";
+    const third = "chats/c1/third-333333.png";
+    const { chat, message, image } = chatWithCard({
+      prompt: "the woman from <image2> at the harbour of <image3>",
+      refs: [first, second, third],
+    });
+    const fresh = reply.editPicture(chat, message, image, { refs: [second] })!;
+    const msg = fresh.messages.find((m) => m.id === message.id)!;
+    // the survivor moved up to slot 1, the picture that left took its number with it
+    expect(msg.pictures?.[image]?.generation?.prompt).toBe("the woman from <image1> at the harbour of");
+    expect(rowOf(image).prompt).toBe("the woman from <image1> at the harbour of");
+  });
+
+  it("leaves the tags of a hand-written prompt alone when the set gets its first pictures", () => {
+    // Nothing was numbered before, so the numbers the user wrote already count
+    // the list he is saving now — renumbering them would break a correct prompt.
+    const first = "chats/c1/first-111111.png";
+    const second = "chats/c1/second-222222.png";
+    const { chat, message, image } = chatWithCard({ prompt: "the cup from <image2>" });
+    const fresh = reply.editPicture(chat, message, image, { refs: [first, second] })!;
+    const msg = fresh.messages.find((m) => m.id === message.id)!;
+    expect(msg.pictures?.[image]?.generation?.prompt).toBe("the cup from <image2>");
   });
 
   it("edits the description alone, leaving the prompt as it was", () => {

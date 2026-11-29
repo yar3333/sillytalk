@@ -8,6 +8,7 @@ import { ConfigurationService } from "../configuration/ConfigurationService";
 import { Model } from "../configuration/Model";
 import { pictureLanguageName } from "../configuration/PictureLanguage";
 import { PathHelper } from "../shared/PathHelper";
+import { PictureRefTag } from "../shared/PictureRefTag";
 import { createToken } from "../di";
 import { ImageBrief, ImageCastMember, ImagePromptPlan, TextGenerationService } from "../text_generation/TextGenerationService";
 import { ImageGenerationService } from "../image_generation/ImageGenerationService";
@@ -924,14 +925,17 @@ export class ReplyService {
   //      usually smaller than the cast of a group chat, and a second view of
   //      one person would cost another person their face;
   //   2. then whatever else the plan asked to keep (a place, a style);
-  //   3. clamped to what the generator can actually take;
+  //   3. clamped to what the generator can actually take — a face before a
+  //      place, so a cut drops scenery;
   //   4. forced into English: the plan is asked for an English prompt, but a
   //      request written in the user's language (the 🎨 dialog takes any) pulls
   //      a model into that language, and the generators read English only.
   // The prompt then gets every name replaced by the plan's own visual phrase
-  // (a disobedient model still cannot send a name to the generator) and the
-  // binding sentence that ties each reference to its role by its ORDER — the
-  // order the driver uploads and loads them in.
+  // (a disobedient model still cannot send a name to the generator), every
+  // reference tag renumbered from the catalogue the model saw to the slot the
+  // picture really lands in, and the binding sentence that ties each reference
+  // to its role by its tag — the tag being how a model like Qwen-Image reads a
+  // reference at all, and the order the driver uploads and loads them in.
   private async finishPlan(
     chat: Chat,
     plan: ImagePromptPlan,
@@ -954,17 +958,43 @@ export class ReplyService {
     }
     for (const n of plan.refs) addRef(n);
     const chosen = refs.slice(0, Math.max(0, maxRefs));
+    // The model numbered its tags by the catalogue it was shown; the generator
+    // gets the pictures in the order assembled above, so every tag is rewritten
+    // to the slot its picture really lands in. A picture that did not survive
+    // the cut has no slot: the sentence gets what that picture SHOWS instead of
+    // a tag naming another picture, and with nothing to say about it the tag
+    // simply goes.
+    const body = PictureRefTag.renumber(this.describePeople(plan, material), (n) => {
+      const brief = material.images[n - 1];
+      const slot = brief ? chosen.indexOf(brief.id) : -1;
+      if (slot >= 0) return PictureRefTag.of(slot + 1);
+      return ReplyService.tagFallback(brief, plan, material);
+    });
     const prompt = await this.imageGeneration.ensureEnglishPrompt(
       this.resolveChatModel(),
       this.withChatStyle(
         chat,
-        [this.describePeople(plan, material), this.refBinding(chosen, this.ownerOfAnchors(material), plan)]
-          .filter(Boolean)
-          .join(" ")
-          .trim(),
+        [body, this.refBinding(chosen, this.ownerOfAnchors(material), plan)].filter(Boolean).join(" ").trim(),
       ),
     );
     return { name: plan.name, description: plan.description, prompt, refs: chosen, orientation: plan.orientation };
+  }
+
+  // What stands in the prompt for a tagged picture that did not reach the
+  // generator: the sentence its own row carries (what it shows), or the plan's
+  // phrase for the person it was the face OF. Never another tag — a number
+  // naming a slot that holds another picture would draw the wrong face.
+  private static tagFallback(
+    brief: ImageBrief | undefined,
+    plan: ImagePromptPlan,
+    material: PictureMaterial,
+  ): string {
+    if (!brief) return "";
+    const description = brief.description?.trim();
+    if (description) return description;
+    const owner = brief.ofWho ? material.cast.find((c) => c.ref === brief.ofWho) : undefined;
+    if (!owner) return "";
+    return plan.subjects.find((s) => s.ref === owner.ref)?.noun ?? owner.look?.trim() ?? "";
   }
 
   // Which person each offered picture was chosen as the face OF. The cast's
@@ -1000,16 +1030,17 @@ export class ReplyService {
     return text;
   }
 
-  // Says what each reference image is for, in the order the generator receives
-  // them: a face to keep identical, or a picture of this conversation whose
+  // Says what each reference image is for, by the tag that names its slot — the
+  // only way a model like Qwen-Image ties a clause of the prompt to a picture it
+  // was handed. A face to keep identical, or a picture of this conversation whose
   // style to keep. Names are never used here either — the generator reads
-  // "the first image", not "Alice".
+  // "<image1>", not "Alice".
   private refBinding(refs: string[], owners: Map<string, string>, plan: ImagePromptPlan): string {
     if (refs.length === 0) return "";
     const clauses = refs.map((id, i) => {
       const owner = owners.get(id);
       const noun = owner ? plan.subjects.find((s) => s.ref === owner)?.noun : undefined;
-      const at = `the ${ReplyService.ordinal(i + 1)} reference image`;
+      const at = PictureRefTag.of(i + 1);
       if (noun) return `${at} shows ${noun} — draw them with exactly the same face, hair and outfit`;
       if (owner) return `${at} shows a person of this story — keep their face and clothing identical`;
       return `${at} is a picture from this conversation — keep its art style`;
@@ -1025,13 +1056,6 @@ export class ReplyService {
     const style = chat.stylePrompt?.trim();
     if (!style || prompt.includes(style)) return prompt;
     return `${prompt.trim()} Style: ${style}`;
-  }
-
-  // "the first reference image", "the second…" — a generator follows an
-  // ordinal better than a bare number, and beyond the third the number is as
-  // good a word as any.
-  private static ordinal(n: number): string {
-    return ["first", "second", "third"][n - 1] ?? String(n);
   }
 
   // Who showed the model this line: a character by name, a persona by name.
@@ -1204,6 +1228,21 @@ export class ReplyService {
     const refs = patch.refs?.filter((id) => typeof id === "string" && id);
     const orientation = patch.orientation;
     const stored = fmsg.pictures?.[target];
+    // A `<imageN>` tag counts the reference set, so editing that set moves the
+    // tags with it: a picture that left the list must not leave its number
+    // behind describing the one that took its slot. Only a picture whose set was
+    // already numbered — a hand-written prompt of a picture that gets its first
+    // references now was written against the list the user is saving.
+    const previous = stored?.generation?.refs ?? [];
+    let body = prompt ?? stored?.generation?.prompt;
+    if (refs && body !== undefined && previous.length > 0 && !ReplyService.sameRefs(previous, refs)) {
+      const next = refs;
+      body = PictureRefTag.renumber(body, (n) => {
+        const moved = previous[n - 1];
+        const slot = moved ? next.indexOf(moved) : -1;
+        return slot >= 0 ? PictureRefTag.of(slot + 1) : "";
+      });
+    }
     let generation: ImageGenerationData | null | undefined;
     if (patch.kind === "file") {
       // The picture keeps its place in the line but stops claiming a generation.
@@ -1212,12 +1251,12 @@ export class ReplyService {
       // the block, and the new file's row — which another line may share — is not
       // ours to rewrite.
       generation = repointed ? undefined : null;
-    } else if (patch.kind === "generated" || prompt !== undefined || refs !== undefined || orientation !== undefined) {
+    } else if (patch.kind === "generated" || body !== undefined || refs !== undefined || orientation !== undefined) {
       generation = {
         ...(stored?.generation ?? {}),
         // an empty prompt is a real edit — the picture then has nothing to redraw
         // from until the user writes one
-        ...(prompt !== undefined ? { prompt } : {}),
+        ...(body !== undefined ? { prompt: body } : {}),
         ...(refs !== undefined ? { refs: refs.length > 0 ? refs : undefined } : {}),
         ...(orientation !== undefined ? { orientation } : {}),
         source: stored?.generation?.source ?? ("manual" as const),
@@ -1228,6 +1267,12 @@ export class ReplyService {
       ...(generation !== undefined ? { generation } : {}),
     });
     return fresh;
+  }
+
+  // The same reference set in the same order — the order is what the tags of the
+  // prompt count, so a reordered set is a changed one.
+  private static sameRefs(a: string[], b: string[]): boolean {
+    return a.length === b.length && a.every((id, i) => b[i] === id);
   }
 
   // ---- the LLM helpers of the picture editor ----
