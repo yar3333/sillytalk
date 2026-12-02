@@ -1,13 +1,16 @@
 import { Injectable, computed, inject, signal } from '@angular/core';
-import { ApiService, AppConfig, Character, ComfyUiServerCatalogue, LlmModel, Model, PictureLanguage, User } from './api';
+import { ApiService, AppConfig, Character, ComfyUiServerCatalogue, ImageGenerator, LlmModel, Model, PictureLanguage, User } from './api';
 import { UiStore } from './ui-store';
 
-// The entity edit dialogs (character / persona / model): which one is open
-// and which item it edits (null — creating a new one).
+// The entity edit dialogs (character / persona / model / image generator): which
+// one is open and which item it edits (null — creating a new one). A generator
+// is an entry of the config's imageGenerators array and has no id of its own, so
+// it is named by its index.
 export type EntityDialog =
   | { kind: 'model'; name: string | null }
   | { kind: 'character'; id: string | null }
-  | { kind: 'user'; id: string | null };
+  | { kind: 'user'; id: string | null }
+  | { kind: 'generator'; index: number | null };
 
 // A free model name: "<base>", "<base> 2", "<base> 3", …
 function uniqueModelName(base: string, models: Record<string, LlmModel>): string {
@@ -19,7 +22,7 @@ function uniqueModelName(base: string, models: Record<string, LlmModel>): string
 
 // The application config and the catalogs: models, characters, users,
 // the availability of the image generator + the "Settings" dialog + the
-// entity edit dialogs (character / persona / model).
+// entity edit dialogs (character / persona / model / image generator).
 @Injectable({ providedIn: 'root' })
 export class ConfigStore {
   private api = inject(ApiService);
@@ -104,6 +107,12 @@ export class ConfigStore {
   openUserDialog(id?: string): void {
     this.entityDialog.set({ kind: 'user', id: id ?? null });
   }
+  // The image-generator dialog: the entry at `index`, or a new one (null) that
+  // Save appends. Opened from the header's generator chip.
+  openGeneratorDialog(index?: number): void {
+    if (!this.config()) return;
+    this.entityDialog.set({ kind: 'generator', index: index ?? null });
+  }
   closeEntityDialog(): void {
     this.entityDialog.set(null);
   }
@@ -144,6 +153,25 @@ export class ConfigStore {
       .putConfig(cfg)
       .then((saved) => this.config.set(saved))
       .catch((e) => this.ui.error.set(String((e as Error).message)));
+  }
+
+  // Writes the config and re-reads the generator status with it. The image
+  // generators are the part of the config the status is derived from (which
+  // servers answer, what each publishes), so every generator change refreshes
+  // it — the next dialog and the header chip read the fresh availability and
+  // catalogues. Throws on failure so the caller decides what to close.
+  private putConfigWithStatus(cfg: AppConfig): Promise<void> {
+    return this.api
+      .putConfig(cfg)
+      .then((saved) => {
+        this.config.set(saved);
+        return this.api.imageStatus();
+      })
+      .then((status) => {
+        this.imageGenAvailable.set(status.available);
+        this.comfyUi.set(status.comfyUi ?? []);
+        this.pictureLanguages.set(status.pictureLanguages ?? []);
+      });
   }
 
   // ---- the global model picks (the header chips) ----
@@ -329,22 +357,51 @@ export class ConfigStore {
     }
   }
 
-  // The settings dialog saves the listen address, the picture settings and the
-  // image generators only — the models/characters/personas have their own
-  // dialogs now.
+  // The settings dialog saves the listen address and the picture settings only —
+  // the models/characters/personas and the image generators each have their own
+  // dialog now.
   saveSettings(config: AppConfig): void {
-    this.api
-      .putConfig(config)
-      .then((saved) => {
-        this.config.set(saved);
-        return this.api.imageStatus();
-      })
-      .then((status) => {
-        this.imageGenAvailable.set(status.available);
-        this.comfyUi.set(status.comfyUi ?? []);
-        this.pictureLanguages.set(status.pictureLanguages ?? []);
-        this.settingsOpen.set(false);
-      })
+    this.putConfigWithStatus(config)
+      .then(() => this.settingsOpen.set(false))
+      .catch((e) => this.ui.error.set(String((e as Error).message)));
+  }
+
+  // ---- the image generators (the imageGenerators array of the config) ----
+  // A generator is an entry of the config array, so it has no id of its own: the
+  // dialog edits the entry at its index (null — a new one, appended on Save). The
+  // header menu's enable/disable toggle writes the config right away, the way the
+  // model chips do; Save and Delete replace/remove the entry. Each refreshes the
+  // generator status, because which servers answer and what they publish is what
+  // the next dialog reads.
+  toggleGeneratorEnabled(index: number): void {
+    const cfg = this.config();
+    if (!cfg) return;
+    const imageGenerators = cfg.imageGenerators.map((g, i) =>
+      i === index ? { ...g, enabled: !(g.enabled !== false) } : g,
+    );
+    this.putConfigWithStatus({ ...cfg, imageGenerators }).catch((e) =>
+      this.ui.error.set(String((e as Error).message)),
+    );
+  }
+
+  saveGenerator(index: number | null, gen: ImageGenerator): void {
+    const cfg = this.config();
+    if (!cfg) return;
+    const imageGenerators =
+      index === null
+        ? [...cfg.imageGenerators, gen]
+        : cfg.imageGenerators.map((g, i) => (i === index ? gen : g));
+    this.putConfigWithStatus({ ...cfg, imageGenerators })
+      .then(() => this.closeEntityDialog())
+      .catch((e) => this.ui.error.set(String((e as Error).message)));
+  }
+
+  deleteGenerator(index: number): void {
+    const cfg = this.config();
+    if (!cfg) return;
+    const imageGenerators = cfg.imageGenerators.filter((_, i) => i !== index);
+    this.putConfigWithStatus({ ...cfg, imageGenerators })
+      .then(() => this.closeEntityDialog())
       .catch((e) => this.ui.error.set(String((e as Error).message)));
   }
 }

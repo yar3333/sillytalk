@@ -1,0 +1,121 @@
+@if (g()) {
+  <div class="generator-body" data-testid="generator-dialog">
+    <div class="hint">
+      A generator is one ComfyUI server running the comfyui-sillytalk plugin, pointed at one of its
+      models. A server that serves two models is two generators. Every enabled and available generator
+      works in parallel; the jobs of one server are queued (one run at a time).
+    </div>
+
+    <label class="field">
+      <span>ComfyUI URL</span>
+      <input
+        class="grow"
+        data-testid="generator-url"
+        placeholder="http://127.0.0.1:8188"
+        [value]="g()!.url"
+        (input)="setUrl($event)"
+      />
+    </label>
+
+    <label class="field">
+      <span>model</span>
+      <!-- [selected] on the option: [value] on the <select> would be set before
+           the @for options exist and silently fail. -->
+      <select data-testid="settings-comfy-model" (change)="setModel($event)">
+        @for (m of comfyModels(g()!); track m.code) {
+          <option [value]="m.code" [selected]="m.code === g()!.model">{{ m.code }}</option>
+        }
+      </select>
+    </label>
+
+    @if (comfySteps(g()!); as range) {
+      <label class="field">
+        <span>steps</span>
+        <input
+          type="number"
+          data-testid="settings-comfy-steps"
+          [min]="range.min"
+          [max]="range.max"
+          [placeholder]="comfyStepsHint(g()!)"
+          [value]="g()!.steps ?? ''"
+          (input)="setSteps($event)"
+        />
+      </label>
+      <div class="hint">
+        {{ range.min }}–{{ range.max }} steps on this model; empty means the workflow's own{{
+          range.default !== undefined ? ' (' + range.default + ')' : ''
+        }}.
+      </div>
+    }
+
+    @if (comfyFiles(g()!).length) {
+      <label class="field">
+        <span>model file</span>
+        <select data-testid="settings-comfy-file" (change)="setFile($event)">
+          <option value="" [selected]="!g()!.modelFile">
+            the workflow's own{{ comfyOwnFile(g()!) ? ' — ' + comfyOwnFile(g()!) : '' }}
+          </option>
+          @for (f of comfyFiles(g()!); track f.name) {
+            <option [value]="f.name" [selected]="f.name === g()!.modelFile">
+              {{ f.name }}{{ f.mb ? ' · ' + f.mb + ' MB' : '' }}
+            </option>
+          }
+        </select>
+      </label>
+    }
+
+    @if (comfyLoras(g()!).length) {
+      <div class="hint">
+        LoRA — {{ comfySlots(g()!) }} slot(s) wired into its workflow,
+        {{ comfyLoras(g()!).length }} file(s) in models/loras/ of the server
+      </div>
+      @for (f of comfyLoras(g()!); track f.name) {
+        <div class="row" [class.dim]="loraFit(g()!, f)?.fits === 'no'">
+          <label class="chk">
+            <input
+              type="checkbox"
+              data-testid="settings-comfy-lora"
+              [checked]="loraOn(g()!, f.name)"
+              [disabled]="loraBlocked(g()!, f)"
+              (change)="toggleLora(f.name, $event)"
+            />
+            {{ f.name }}{{ f.mb ? ' · ' + f.mb + ' MB' : '' }}
+          </label>
+          @if (loraOn(g()!, f.name)) {
+            <label class="grow">
+              <span>strength</span>
+              <input
+                type="range"
+                min="0"
+                max="1"
+                step="0.05"
+                [value]="loraStrength(g()!, f.name)"
+                (input)="setLoraStrength(f.name, $event)"
+              />
+              {{ loraStrength(g()!, f.name) }}
+            </label>
+          }
+        </div>
+        @if (loraReason(g()!, f); as why) {
+          <div class="why" data-testid="settings-comfy-lora-why">{{ why }}</div>
+        }
+      }
+    }
+
+    <div class="hint">
+      The server draws {{ g()!.model }} with its own plugin (comfyui-sillytalk): it turns the
+      picture's orientation into the pixels that model was trained at, and picks the GPU from the
+      memory free when the job arrives. Drop a file of your own into its models/diffusion_models/ or
+      models/loras/ and it appears in these lists.
+    </div>
+
+    <div class="dialog-actions">
+      @if (!isNew()) {
+        <button class="btn danger" data-testid="generator-delete" (click)="remove()">Delete</button>
+      }
+      <span class="spacer"></span>
+      <button class="btn" data-testid="generator-cancel" (click)="cancel()">Cancel</button>
+      <button class="btn primary" data-testid="generator-save" (click)="save()">Save</button>
+    </div>
+  </div>
+}

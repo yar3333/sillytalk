@@ -1,0 +1,106 @@
+/* The image-generator edit dialog: the modal body (the header and the backdrop —
+   in app.scss). The field/button styles coincide with the other dialogs — the
+   styles do not cross the component boundary, so there is a self-contained copy
+   here (the palette variables — the global src/styles.scss). */
+
+.generator-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.field,
+.row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.field span,
+.row > span {
+  min-width: 110px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+input,
+select {
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px 10px;
+  color: var(--text);
+  width: 100%;
+}
+input.grow,
+select.grow {
+  flex: 1;
+  min-width: 60px;
+}
+input:focus,
+select:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.chk {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--muted);
+  font-size: 13px;
+  white-space: nowrap;
+}
+.chk input {
+  width: auto;
+}
+
+.hint {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+/* A LoRA the server proved would merge into nothing stays in the list — the file
+   a person came here for is visible, with the reason — but it is not clickable. */
+.row.dim > label {
+  opacity: 0.45;
+}
+.why {
+  font-size: 12px;
+  color: var(--muted);
+  margin: -4px 0 6px;
+}
+
+.btn {
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  color: var(--text);
+  padding: 6px 12px;
+  border-radius: 8px;
+  font-size: 13px;
+}
+.btn:hover {
+  border-color: var(--accent);
+}
+.btn.danger {
+  color: var(--err);
+}
+.btn.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+
+.dialog-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+}
+.dialog-actions .spacer {
+  flex: 1;
+}

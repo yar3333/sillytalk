@@ -19,6 +19,7 @@ import {
 import { InputPanel } from '../components/input-panel/input-panel';
 import { MessageRow } from '../components/message-row/message-row';
 import { Settings } from '../components/settings/settings';
+import { GeneratorDialog } from '../components/generator-dialog/generator-dialog';
 import { TopBar } from '../components/top-bar/top-bar';
 import { ChatSettingsDialog } from '../components/chat-settings-dialog/chat-settings-dialog';
 import { PictureDialog } from '../components/picture-dialog/picture-dialog';
@@ -2917,13 +2918,14 @@ describe('Settings — the language of the picture descriptions', () => {
   });
 });
 
-// The Settings dialog, the ComfyUI generator. Everything it can be pointed at —
-// the models, the file a model loads, the LoRAs it can merge — is a file of that
-// server, so the dialog lists what the server itself published and asks the user
-// to type nothing: they drop a file into models/diffusion_models/ or
-// models/loras/ and it appears. The shape to draw is no longer here at all — it
-// is a property of each picture, chosen when its description becomes a prompt.
-describe('Settings — a ComfyUI generator uses the files of its own server', () => {
+// The image-generator dialog (opened from the header's 🎨 chip). Everything it
+// can be pointed at — the models, the file a model loads, the LoRAs it can
+// merge — is a file of that server, so the dialog lists what the server itself
+// published and asks the user to type nothing: they drop a file into
+// models/diffusion_models/ or models/loras/ and it appears. The shape to draw is
+// no longer here at all — it is a property of each picture, chosen when its
+// description becomes a prompt.
+describe('Generator dialog — a ComfyUI generator uses the files of its own server', () => {
   let saved: AppConfig | undefined;
   const server: ComfyUiServerCatalogue = {
     url: 'http://comfy.test:8188',
@@ -3004,7 +3006,7 @@ describe('Settings — a ComfyUI generator uses the files of its own server', ()
     saved = undefined;
     await TestBed.resetTestingModule();
     await TestBed.configureTestingModule({
-      imports: [Settings],
+      imports: [GeneratorDialog],
       providers: [{ provide: ApiService, useValue: fakeApi }],
     }).compileComponents();
   });
@@ -3016,8 +3018,8 @@ describe('Settings — a ComfyUI generator uses the files of its own server', ()
     const store = TestBed.inject(ConfigStore);
     store.config.set({ listen: '0.0.0.0:3210', llmModels: {}, imageGenerators: [{ ...generator }] });
     store.comfyUi.set([server]);
-    store.openSettings();
-    const fixture = TestBed.createComponent(Settings);
+    store.openGeneratorDialog(0);
+    const fixture = TestBed.createComponent(GeneratorDialog);
     fixture.detectChanges();
     return {
       el: fixture.nativeElement as HTMLElement,
@@ -3029,7 +3031,7 @@ describe('Settings — a ComfyUI generator uses the files of its own server', ()
   }
 
   async function save(el: HTMLElement): Promise<ComfyUiSettings> {
-    (el.querySelector('.actions .btn.primary') as HTMLButtonElement).click();
+    (el.querySelector('[data-testid=generator-save]') as HTMLButtonElement).click();
     await new Promise((r) => setTimeout(r, 0));
     return saved!.imageGenerators[0] as ComfyUiSettings;
   }

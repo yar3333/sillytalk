@@ -1588,12 +1588,15 @@ test('UX 22: the reference set of a picture is edited in its own dialog', async 
 // file into its models/diffusion_models/ or models/loras/ and it appears here,
 // with nothing to type — and the next draw carries exactly that pick. The app
 // sends a shape, never a pixel number: the size in the answer is the server's.
-test('UX 23: a model file and a LoRA of the server are picked in Settings and drawn', async ({ page }) => {
+test('UX 23: a model file and a LoRA of the server are picked in the generator dialog and drawn', async ({ page }) => {
   await setDelay(0);
   await openApp(page);
-  await page.getByTestId('menu').click();
-  await page.getByTestId('settings').click();
-  await expect(page.locator('.settings-body')).toBeVisible();
+  // The generators live under the header's 🎨 chip now, not in Settings: open
+  // the menu and edit the one generator with its ✎.
+  await page.getByTestId('gen-chip').click();
+  await expect(page.getByTestId('gen-option').first()).toBeVisible();
+  await page.getByTestId('gen-edit').first().click();
+  await expect(page.getByTestId('generator-dialog')).toBeVisible();
 
   // The file list is the server's own — the user drops a file into its models/
   // diffusion_models/ and it appears here with nothing to type.
@@ -1606,12 +1609,12 @@ test('UX 23: a model file and a LoRA of the server are picked in Settings and dr
   await file.selectOption('mock_model_derivative.safetensors');
   await loras.first().check();
   // ticking a LoRA hands it a strength, and the slider is where it is changed
-  const slider = page.locator('.settings-body input[type=range]');
+  const slider = page.locator('[data-testid=generator-dialog] input[type=range]');
   await expect(slider).toHaveCount(1);
   await slider.fill('0.4');
   await page.screenshot({ path: `${SHOTS}/ux-23b-settings-lora.png` });
-  await page.locator('.settings-body .actions .btn.primary').click();
-  await expect(page.locator('.settings-body')).toBeHidden();
+  await page.getByTestId('generator-save').click();
+  await expect(page.getByTestId('generator-dialog')).toBeHidden();
 
   // The config of the app now names both files of the server…
   const cfg = (await api('/config')) as {
@@ -1637,9 +1640,9 @@ test('UX 24: a LoRA that would merge into nothing is grey with its reason, and t
 }) => {
   await setDelay(0);
   await openApp(page);
-  await page.getByTestId('menu').click();
-  await page.getByTestId('settings').click();
-  await expect(page.locator('.settings-body')).toBeVisible();
+  await page.getByTestId('gen-chip').click();
+  await page.getByTestId('gen-edit').first().click();
+  await expect(page.getByTestId('generator-dialog')).toBeVisible();
 
   const file = page.getByTestId('settings-comfy-file');
   const loras = page.getByTestId('settings-comfy-lora');
@@ -1665,8 +1668,8 @@ test('UX 24: a LoRA that would merge into nothing is grey with its reason, and t
   await file.selectOption('');
   await expect(loras.nth(1)).toBeDisabled();
   await expect(loras.nth(1)).not.toBeChecked();
-  await page.locator('.settings-body .actions .btn.primary').click();
-  await expect(page.locator('.settings-body')).toBeHidden();
+  await page.getByTestId('generator-save').click();
+  await expect(page.getByTestId('generator-dialog')).toBeHidden();
 
   const cfg = (await api('/config')) as { imageGenerators: Array<{ modelFile?: string; loras?: unknown[] }> };
   expect(cfg.imageGenerators[0]).not.toHaveProperty('modelFile');

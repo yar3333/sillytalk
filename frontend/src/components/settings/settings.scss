@@ -37,17 +37,7 @@
   font-size: 13px;
 }
 
-.block {
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  padding: 10px;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
 input,
-textarea,
 select {
   background: var(--panel-2);
   border: 1px solid var(--border);
@@ -56,46 +46,13 @@ select {
   color: var(--text);
   width: 140px;
 }
-input.grow,
-textarea,
-input.full,
 select {
   width: 100%;
 }
-.grow {
-  flex: 1;
-  min-width: 60px;
-}
-.full {
-  width: 100%;
-}
-textarea {
-  resize: vertical;
-  line-height: 1.4;
-}
 input:focus,
-textarea:focus,
 select:focus {
   outline: none;
   border-color: var(--accent);
-}
-
-.models,
-.args {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-.chk {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  color: var(--muted);
-  font-size: 13px;
-  white-space: nowrap;
-}
-.chk input {
-  width: auto;
 }
 
 .btn {
@@ -109,9 +66,6 @@ select:focus {
 }
 .btn:hover {
   border-color: var(--accent);
-}
-.btn.danger {
-  color: var(--err);
 }
 .btn.primary {
   background: var(--accent);
@@ -127,17 +81,6 @@ select:focus {
   font-size: 12px;
   color: var(--muted);
   opacity: 0.7;
-}
-
-/* A LoRA the server proved would merge into nothing stays in the list — the file
-   a person came here for is visible, with the reason — but it is not clickable. */
-.row.dim > label {
-  opacity: 0.45;
-}
-.why {
-  font-size: 12px;
-  color: var(--muted);
-  margin: -4px 0 6px;
 }
 
 /* ---------- responsive ---------- */

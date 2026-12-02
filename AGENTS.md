@@ -466,7 +466,10 @@ frontend/              Angular app
     api.ts             HTTP client (ApiService) + frontend types (mirrors backend)
     config-store.ts    ConfigStore: config + catalogs (models/users/chars),
                        image-gen availability, settings dialog, the entity edit
-                       dialogs (entityDialog + model/character/user CRUD), loadAll()
+                       dialogs (entityDialog + model/character/user/generator
+                       CRUD — the generator entry is named by its index, with
+                       toggleGeneratorEnabled/saveGenerator/deleteGenerator
+                       writing the config and re-reading the status), loadAll()
     chat-store.ts      ChatStore: current chat + chat list — messages, send
                        (send/saveEdit), the 📎 attachments (pendingImages) and
                        their auto-caption (captionAttachments →
@@ -510,8 +513,10 @@ frontend/              Angular app
                        the chat title + its chat-actions ⋮ (settings / clone /
                        delete) and its chat menu (the list rows = the chat
                        title + the count, the hint = who + the last date),
-                       model chip (menu + edit icons), ⋮ menu (Settings +
-                       Pictures — the picture browser dialog)
+                       model chip (menu + edit icons), the 👁 vision chip (the
+                       vision-model pick), the 🎨 generator chip (the generators
+                       menu: an on/off row + a ✎ per generator, "+ New"), ⋮ menu
+                       (Settings + Pictures — the picture browser dialog)
     message-list/      history: empty state, messages, typing indicator
     message-row/       one message: avatar, its words, then the PICTURES OF THE LINE
                        under them (one `.picture` block per id of message().images:
@@ -1582,7 +1587,14 @@ that needs the databases resolves them here — the one place allowed to.
   name of its own: the
   model that will really look is its hover hint (`ChatStore.visionModelTitle`, e.g. "Pictures are
   described by: qwen-vl"; a pick that cannot see says so, and the chip is dimmed —
-  `.vision-chip.missing`). The **chat title** label (the chat's own `name`, or the date it was created while
+  `.vision-chip.missing`), then the **generator chip** — a small round 🎨 right of the vision chip
+  (opens the **generators menu**: every `imageGenerators` entry as a ● / ○ on-off row (the ● / ○ and
+  the immediate write are the same shape as the participants menu's membership toggle —
+  `ConfigStore.toggleGeneratorEnabled`), a ✎ per row that opens its edit dialog, and a "+ New
+  generator" button; the chip is dimmed — `.gen-chip.missing` — when no generator is available. A row
+  is labelled by its server's **host:port** (`helpers.hostPortOf(url)`, e.g. `yserver:4240`); two
+  generators of one server read the same address, so the model each points at (with the full URL) is
+  the row's hover hint). The **chat title** label (the chat's own `name`, or the date it was created while
   it has no name — `ChatStore.chatTitle` / `helpers.chatTitleOf`; clickable — opens the **chat menu**:
   new chat + the chat list; wider than the usual dropdown, centered under the label, always visible;
   a long name gets an ellipsis) with a
@@ -1654,18 +1666,22 @@ that needs the databases resolves them here — the one place allowed to.
   `{ id, characters|users }` with the NEW id, and the dialog does NOT close — it switches to the
   copy's edit form (the `app.ts` modal blocks wrap the dialog in a single-item `@for ... track
   item-id`, so the dialog component is recreated and re-initializes when the item changes).
-  Model clone — a duplicate entry under a free "<name> copy" key (the dialog still closes). The
-  settings dialog does NOT manage them — it keeps the
-  listen address, the language of the picture descriptions (`settings-picture-language`, a pick fed by
-  `GET /api/image/status`'s `pictureLanguages`), the global picture-prompt model pick and the image
-  generators (with a hint
-  pointing at the header menus): "+ ComfyUI"
-  adds a `{ kind: 'comfyui' }` entry (URL + the model **pick** + the model
-  file **pick** + a checkbox per LoRA); the row
-  header shows the kind (`ComfyUI — <model>`). Every one of those three lists is read off
-  `GET /api/image/status`'s `comfyUi` — the catalogue of the server THIS generator points at, matched
-  by its URL — so nothing is typed by hand and the frontend holds no model names, no pixel numbers
-  and no file names: the file pick is that folder's listing with "the
+  Model clone — a duplicate entry under a free "<name> copy" key (the dialog still closes).
+- **The image-generator dialog (`generator-dialog`)** is the generator's own edit dialog, opened
+  from the header's 🎨 chip (the ✎ of a row, or "+ New generator") — exactly the way the model /
+  character / persona dialogs are opened from their menus. It edits ONE entry of the config's
+  `imageGenerators` array, named by its **index** (`ConfigStore.entityDialog` kind `'generator'`;
+  a null index — a new one that Save appends). It carries **Save / Cancel / Delete** (a confirm; no
+  Clone — a generator is a server+model pair, copying it is "+ New"). The **enable/disable toggle is
+  NOT here** — it lives in the chip's menu (the ● / ○ row, the way a character's membership is
+  toggled there), and `ConfigStore.toggleGeneratorEnabled(index)` writes the config right away. Save
+  is `ConfigStore.saveGenerator(index, gen)`, Delete is `deleteGenerator(index)`; each PUTs the
+  config and re-reads the generator status (`putConfigWithStatus`), because which servers answer and
+  what they publish is what the next dialog and the chip read.
+  Everything a generator can be pointed at — the model **pick**, the model **file** pick, a checkbox
+  per LoRA — is read off `GET /api/image/status`'s `comfyUi` (the catalogue of the server THIS
+  generator points at, matched by its URL), so nothing is typed by hand and the frontend holds no
+  model names, no pixel numbers and no file names: the file pick is that folder's listing with "the
   workflow's own" as its first option, and the LoRA checkboxes are its `models/loras/` listing, each
   with a 0…1 strength slider that appears when it is ticked and stops being tickable once the
   workflow's `loras.max` slots are used. A LoRA the server marked `no` for the file that would be
@@ -1678,12 +1694,17 @@ that needs the databases resolves them here — the one place allowed to.
   (`min`/`max`, plus the graph's `default` as the empty field's placeholder): an empty field sends
   nothing, a number is sent as typed, and `keepFittingSteps()` clamps it when another model with a
   narrower range is picked — a model whose graph owns the sampler drops the field and the value. A
-  model the config names but no server answers with is kept
-  in the pick as its own option — otherwise opening the dialog and saving would silently change the
-  generator. Picking another model or another file drops the LoRAs it cannot take
-  (`keepFittingLoras()`, because the server would answer the run with a 400). The pick marks the current option
-  with `[selected]` on the `<option>` — `[value]` on the `<select>` would be set before the `@for`
-  options exist and silently fail (the same gotcha as the reasoning pick in the model dialog).
+  model the config names but no server answers with is kept in the pick as its own option — otherwise
+  opening the dialog and saving would silently change the generator. Picking another model or another
+  file drops the LoRAs it cannot take (`keepFittingLoras()`, because the server would answer the run
+  with a 400). The pick marks the current option with `[selected]` on the `<option>` — `[value]` on
+  the `<select>` would be set before the `@for` options exist and silently fail (the same gotcha as
+  the reasoning pick in the model dialog).
+- **The Settings dialog keeps only** the listen address, the language of the picture descriptions
+  (`settings-picture-language`, a pick fed by `GET /api/image/status`'s `pictureLanguages`) and the
+  global picture-prompt model pick. The models, characters, personas AND the image generators are all
+  edited in their own per-item dialogs, opened from the header menus (the names, the model chip, the
+  👁, the 🎨) — the generator section was removed from here.
 - Message list is anchored to the bottom (grows upward); a "typing…" indicator shows while the model is
   generating — in reply queues it names the character being asked ("Alice is typing") with their
   avatar/letter, falling back to a neutral glyph when the author is unknown.
@@ -1851,13 +1872,15 @@ that needs the databases resolves them here — the one place allowed to.
   turn now, so it is the characters' turn); the planning and the drawing happen behind the
   placeholder. Note the two pairs of buttons differ here: 📷 is the one picture control tied to the
   turn, while 🎨 asks for a picture of the user's OWN line and is there whenever a generator works.
-- Responsive for both desktop and phone. The header is the tight spot (names + date + model + 👁 +
+- Responsive for both desktop and phone. The header is the tight spot (names + date + model + 👁 + 🎨 +
   two ⋮) and its narrow-screen rules in `top-bar.scss` are a measured budget, not a guess: the names
   keep 44px each (`.name-wrap` must not shrink below its name, or the two names paint over each
-  other), the chat-date label and the model chip ellipsize to 18vw, the 👁 is 24px, the ⋮ buttons
-  drop to 22px/5px padding and the side padding is 10px — that is what makes the row fit a 390px
-  phone. Adding another header control means measuring again (a headless Chromium + getBoundingClientRect
-  of the zones); the e2e UX 15 test fails loudly if the names stop being clickable.
+  other), the chat-date label ellipsizes to 15vw and the model chip to 14vw (the 🎨 generator chip
+  joined the right cluster, so the date and the model each gave up a little), the 👁 and the 🎨 are
+  24px, the ⋮ buttons drop to 22px/5px padding and the side padding is 10px — that is what makes the
+  row fit a 390px phone. Adding another header control means measuring again (a headless Chromium +
+  getBoundingClientRect of the zones); the e2e UX 15 test fails loudly if the names stop being
+  clickable or the page scrolls sideways.
 
 ## Architecture notes
 
@@ -2130,7 +2153,10 @@ that needs the databases resolves them here — the one place allowed to.
   participants menu), `model-chip` (click opens the model menu), `vision-chip` (the 👁 — its title
   names the vision model, `class="missing"` when that model cannot see; click opens the vision menu:
   `vision-option-default` "Default", `vision-option` per model, `vision-option-row` the row,
-  `vision-edit` its ✎), `menu`,
+  `vision-edit` its ✎), `gen-chip` (the 🎨 — `class="missing"` when no generator is available; click
+  opens the generators menu: `gen-option` a generator row whose `.opt-mark` shows ● enabled / ○
+  disabled and whose click toggles it, `gen-option-row` the row wrapper, `gen-edit` its ✎ (opens the
+  generator dialog), `new-generator` the "+ New generator" button), `menu`,
   `char-option` (a participants-menu row: `.opt-toggle` toggles membership, `.opt-mark` shows
   ● in-chat / ○ out), `model-option` (a model-menu row opened by the chip),
   `char-edit`/`user-edit`/`model-edit` (the ✎ row icons), `new-character`/`new-persona`/`new-model`
@@ -2208,7 +2234,12 @@ that needs the databases resolves them here — the one place allowed to.
   block of the model — `model-temperature-input` / `model-topp-input` /
   `model-topk-input` / `model-minp-input` / `model-reppen-input`, every one of
   them allowed to stay empty (empty = nothing is sent, the provider default
-  applies; all five empty = the entry carries no `sampling` at all). The per-chat dialog:
+  applies; all five empty = the entry carries no `sampling` at all). The generator dialog (opened by
+  `gen-edit` / `new-generator`): `generator-dialog` the body, `generator-url` the ComfyUI address,
+  and the ComfyUI picks that moved here from the old Settings section — `settings-comfy-model`,
+  `settings-comfy-file`, `settings-comfy-steps`, `settings-comfy-lora` (a checkbox per LoRA) and
+  `settings-comfy-lora-why` (the greyed row's reason) — plus `generator-save` / `generator-cancel` /
+  `generator-delete` (the last only in edit mode; there is no Clone). The per-chat dialog:
   `chat-settings-dialog` + `chat-name-input` + the ID field `chat-id-input` with
   `chat-rename` (disabled until the field says another folder name — the chat's
   ID is its folder name, a new one is born `yyyy-mm-dd_hh-mm-ss`) +

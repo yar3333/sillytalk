@@ -1,9 +1,9 @@
 import { Component, OnDestroy, OnInit, inject, signal } from '@angular/core';
-import { ChatSummary } from '../../services/api';
+import { ChatSummary, ImageGenerator } from '../../services/api';
 import { ConfigStore } from '../../services/config-store';
 import { ChatStore } from '../../services/chat-store';
 import { PictureLibraryStore } from '../../services/picture-library-store';
-import { chatHintOf, chatTitleOf, messageCountLabel } from '../../services/helpers';
+import { chatHintOf, chatTitleOf, hostPortOf, messageCountLabel } from '../../services/helpers';
 
 // The header: character / persona (dropdown menus), the chat title and model,
 // the "⋮" menu.
@@ -306,6 +306,62 @@ import { chatHintOf, chatTitleOf, messageCountLabel } from '../../services/helpe
             </div>
           }
         </span>
+
+        <!-- The image generators (the 🎨 right of the vision chip). The menu
+             lists every generator with an on/off toggle (the way a character's
+             membership is toggled) and a ✎ that opens its edit dialog; "+ New"
+             adds one. The chip is dimmed when no generator is available. -->
+        <span class="gen-wrap">
+          <button
+            class="gen-chip"
+            data-testid="gen-chip"
+            [class.missing]="!configStore.imageGenAvailable()"
+            title="Image generators"
+            (click)="$event.stopPropagation(); toggleGeneratorMenu()"
+          >
+            🎨
+          </button>
+          @if (generatorMenuOpen()) {
+            <div class="dropdown gen-dropdown">
+              <div class="dropdown-title">Image generators</div>
+              @for (g of configStore.config()?.imageGenerators ?? []; track $index) {
+                <div class="opt-row" data-testid="gen-option-row">
+                  <button
+                    class="opt opt-toggle"
+                    data-testid="gen-option"
+                    [class.active]="g.enabled !== false"
+                    [title]="genHint(g)"
+                    (click)="$event.stopPropagation(); configStore.toggleGeneratorEnabled($index)"
+                  >
+                    <span class="opt-mark">{{ g.enabled !== false ? '●' : '○' }}</span>
+                    {{ genLabel(g) }}
+                  </button>
+                  <button
+                    class="opt-edit"
+                    data-testid="gen-edit"
+                    title="Edit the generator"
+                    (click)="configStore.openGeneratorDialog($index)"
+                  >
+                    ✎
+                  </button>
+                </div>
+              }
+              @if ((configStore.config()?.imageGenerators.length ?? 0) === 0) {
+                <div class="dropdown-hint">
+                  No generator yet — add a ComfyUI server running the comfyui-sillytalk plugin.
+                </div>
+              }
+              <div class="sep"></div>
+              <button class="opt" data-testid="new-generator" (click)="configStore.openGeneratorDialog()">
+                + New generator
+              </button>
+              <div class="dropdown-hint">
+                Every enabled and available generator works in parallel; the jobs of one server are
+                queued. A ComfyUI server running two models is two generators.
+              </div>
+            </div>
+          }
+        </span>
         <button
           class="dots"
           data-testid="menu"
@@ -341,6 +397,7 @@ export class TopBar implements OnInit, OnDestroy {
   readonly userMenuOpen = signal(false);
   readonly modelMenuOpen = signal(false);
   readonly visionMenuOpen = signal(false);
+  readonly generatorMenuOpen = signal(false);
   readonly chatMenuOpen = signal(false);
   readonly chatDotsOpen = signal(false);
   private readonly pictureLibrary = inject(PictureLibraryStore);
@@ -360,6 +417,7 @@ export class TopBar implements OnInit, OnDestroy {
     this.userMenuOpen.set(false);
     this.modelMenuOpen.set(false);
     this.visionMenuOpen.set(false);
+    this.generatorMenuOpen.set(false);
     this.chatMenuOpen.set(false);
     this.chatDotsOpen.set(false);
   }
@@ -381,6 +439,7 @@ export class TopBar implements OnInit, OnDestroy {
       this.userMenuOpen.set(false);
       this.modelMenuOpen.set(false);
       this.visionMenuOpen.set(false);
+      this.generatorMenuOpen.set(false);
       this.chatMenuOpen.set(false);
     }
   }
@@ -392,6 +451,7 @@ export class TopBar implements OnInit, OnDestroy {
       this.userMenuOpen.set(false);
       this.modelMenuOpen.set(false);
       this.visionMenuOpen.set(false);
+      this.generatorMenuOpen.set(false);
       this.chatMenuOpen.set(false);
     }
   }
@@ -403,6 +463,7 @@ export class TopBar implements OnInit, OnDestroy {
       this.characterMenuOpen.set(false);
       this.modelMenuOpen.set(false);
       this.visionMenuOpen.set(false);
+      this.generatorMenuOpen.set(false);
       this.chatMenuOpen.set(false);
     }
   }
@@ -414,6 +475,7 @@ export class TopBar implements OnInit, OnDestroy {
       this.characterMenuOpen.set(false);
       this.userMenuOpen.set(false);
       this.visionMenuOpen.set(false);
+      this.generatorMenuOpen.set(false);
       this.chatMenuOpen.set(false);
     }
   }
@@ -426,6 +488,21 @@ export class TopBar implements OnInit, OnDestroy {
       this.characterMenuOpen.set(false);
       this.userMenuOpen.set(false);
       this.modelMenuOpen.set(false);
+      this.generatorMenuOpen.set(false);
+      this.chatMenuOpen.set(false);
+      this.chatDotsOpen.set(false);
+    }
+  }
+  // The image generators menu (the 🎨 next to the vision chip).
+  toggleGeneratorMenu(): void {
+    const open = !this.generatorMenuOpen();
+    this.generatorMenuOpen.set(open);
+    if (open) {
+      this.menuOpen.set(false);
+      this.characterMenuOpen.set(false);
+      this.userMenuOpen.set(false);
+      this.modelMenuOpen.set(false);
+      this.visionMenuOpen.set(false);
       this.chatMenuOpen.set(false);
       this.chatDotsOpen.set(false);
     }
@@ -441,6 +518,7 @@ export class TopBar implements OnInit, OnDestroy {
       this.userMenuOpen.set(false);
       this.modelMenuOpen.set(false);
       this.visionMenuOpen.set(false);
+      this.generatorMenuOpen.set(false);
       this.chatDotsOpen.set(false);
     }
   }
@@ -454,6 +532,7 @@ export class TopBar implements OnInit, OnDestroy {
       this.userMenuOpen.set(false);
       this.modelMenuOpen.set(false);
       this.visionMenuOpen.set(false);
+      this.generatorMenuOpen.set(false);
       this.chatMenuOpen.set(false);
     }
   }
@@ -508,5 +587,14 @@ export class TopBar implements OnInit, OnDestroy {
   }
   messageCount(n: number): string {
     return messageCountLabel(n);
+  }
+  // The label of a generator row is its server's host:port ("yserver:4240").
+  // Two generators of one server read the same address, so the model each points
+  // at is the row's hover hint (with the full URL).
+  genLabel(g: ImageGenerator): string {
+    return hostPortOf(g.url);
+  }
+  genHint(g: ImageGenerator): string {
+    return `${g.model} — ${g.url}`;
   }
 }

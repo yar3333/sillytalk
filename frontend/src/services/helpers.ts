@@ -7,6 +7,16 @@ import {
   isComfyUiGenerator,
 } from './api';
 
+// The host:port of a generator's URL — the label of its row in the header's
+// generators menu ("yserver:4240"). The scheme and any path/query are dropped;
+// a URL that names no port says just the host. Two generators of one server
+// therefore read the same address — which model each is is the row's hover hint.
+export function hostPortOf(url: string): string {
+  let s = (url ?? '').trim();
+  s = s.replace(/^[a-z][a-z0-9+.-]*:\/\//i, ''); // strip the scheme
+  return s.split(/[/?#]/)[0]; // drop the path / query / fragment
+}
+
 // Date format "29.09.2026, 19:46" (en-GB) — in the header and the chat list.
 export function formatTime(t: number): string {
   return new Date(t).toLocaleString('en-GB', {

@@ -8,6 +8,7 @@ import { Settings } from '../components/settings/settings';
 import { CharacterDialog } from '../components/character-dialog/character-dialog';
 import { UserDialog } from '../components/user-dialog/user-dialog';
 import { ModelDialog } from '../components/model-dialog/model-dialog';
+import { GeneratorDialog } from '../components/generator-dialog/generator-dialog';
 import { PictureDialog } from '../components/picture-dialog/picture-dialog';
 import { PictureRequestDialog } from '../components/picture-request-dialog/picture-request-dialog';
 import { PictureLibraryComponent } from '../components/picture-library/picture-library';
@@ -29,6 +30,7 @@ import { PictureLibraryStore } from '../services/picture-library-store';
     CharacterDialog,
     UserDialog,
     ModelDialog,
+    GeneratorDialog,
     PictureDialog,
     PictureRequestDialog,
     PictureLibraryComponent,
@@ -135,6 +137,21 @@ import { PictureLibraryStore } from '../services/picture-library-store';
                     <button class="icon-btn" (click)="configStore.closeEntityDialog()" title="Close">✕</button>
                   </div>
                   <app-model-dialog />
+                </div>
+              </div>
+            }
+          }
+        }
+        @case ('generator') {
+          @if (entityDlg !== null && entityDlg.kind === 'generator') {
+            @for (dlg of [entityDlg]; track dlg.index) {
+              <div class="modal-backdrop">
+                <div class="modal modal-md">
+                  <div class="modal-head">
+                    <span>Image generator</span>
+                    <button class="icon-btn" (click)="configStore.closeEntityDialog()" title="Close">✕</button>
+                  </div>
+                  <app-generator-dialog />
                 </div>
               </div>
             }

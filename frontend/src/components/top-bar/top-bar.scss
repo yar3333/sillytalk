@@ -209,6 +209,50 @@
   text-overflow: ellipsis;
 }
 
+/* The image generators (the 🎨 right of the vision chip). A compact round pill
+   like the model and vision chips, so it reads as a control; the menu lists the
+   generators with an on/off toggle and a ✎ each. */
+.gen-wrap {
+  position: relative;
+  display: flex;
+  flex: none;
+}
+.gen-wrap .dropdown {
+  right: 0;
+}
+.gen-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid var(--border-2);
+  border-radius: 999px;
+  background: var(--panel-2);
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+}
+.gen-chip:hover {
+  border-color: var(--text);
+  background: rgba(255, 255, 255, 0.06);
+}
+/* no generator is available right now: the button stays (it is how one is added
+   or turned on) but does not look like a draw would work */
+.gen-chip.missing {
+  opacity: 0.45;
+}
+.gen-dropdown {
+  width: 280px;
+}
+.gen-dropdown .opt-toggle {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .dots {
   background: transparent;
   border: none;
@@ -413,15 +457,19 @@
     max-width: 34vw;
   }
   .chat-date-label {
-    max-width: 18vw;
+    max-width: 15vw;
   }
   .chat-dots-wrap {
     margin-left: 6px;
   }
+  /* the 🎨 generator chip joined the right cluster — the model chip and the chat
+     date give up a little width each so the three chips and the two ⋮ still fit
+     a 390px phone without the page scrolling sideways */
   .model-chip {
-    max-width: 18vw;
+    max-width: 14vw;
   }
-  .vision-chip {
+  .vision-chip,
+  .gen-chip {
     width: 24px;
   }
   .top-right {
