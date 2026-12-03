@@ -282,6 +282,10 @@ export interface Picture extends ImageGenerationData {
   // (their rows' refs) — the browser shows it, so the user sees what depends
   // on the picture before renaming it. Computed on every read.
   referencedBy?: number;
+  // How many LINES of any chat show this picture — where it is really seen, as
+  // opposed to being somebody's reference. The two numbers answer two questions,
+  // so the tile shows both. Computed on every read.
+  shownIn?: number;
   // The other pictures whose bytes are this picture's (the same extension, size
   // and sha256 at another path) — a cloned chat owns a copy of each picture it
   // had, and a name is a path, so the table keeps both; the browser says so

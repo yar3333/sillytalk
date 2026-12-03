@@ -231,6 +231,29 @@ describe("browsing the pictures", () => {
     expect(library.get(anchor)!.referencedBy).toBe(1);
     expect(library.browse().find((p) => p.id === anchor)!.referencedBy).toBe(1);
   });
+
+  // The other half of "is this picture used": not whether a generator was told to
+  // look at it, but whether anybody SEES it — a line of a chat carries its id.
+  it("counts the chat lines that show a picture (browse and get, computed on read)", () => {
+    const chat = chats.create(["a"], "me");
+    const shown = chats.saveImage(chat.id, PNG(), { nameHint: "shown twice" });
+    const once = chats.saveImage(chat.id, PNG(), { nameHint: "shown once" });
+    const unseen = chats.saveImage(chat.id, PNG(), { nameHint: "nobody shows me" });
+    const withWords = chats.addUserMessage(chat, "look at these", [shown, once]);
+    chats.addImageMessage(chat, shown);
+
+    const seen = library.browse();
+    expect(seen.find((p) => p.id === shown)!.shownIn).toBe(2);
+    expect(seen.find((p) => p.id === once)!.shownIn).toBe(1);
+    expect(seen.find((p) => p.id === unseen)!.shownIn).toBe(0);
+    expect(library.get(shown)!.shownIn).toBe(2);
+
+    // dynamic: the line that showed it is gone, and so is one of its shows —
+    // nothing stores the number
+    chats.deleteMessage(chat, withWords.id, true);
+    expect(library.get(shown)!.shownIn).toBe(1);
+    expect(library.browse().find((p) => p.id === once)!.shownIn).toBe(0);
+  });
 });
 
 describe("the disk sync (the table follows the files)", () => {

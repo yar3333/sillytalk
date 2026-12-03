@@ -952,6 +952,33 @@ export class ChatsService {
     return false;
   }
 
+  // How many lines of any chat actually SHOW each picture — one pass over the
+  // messages table for the whole picture browser, which is why it is a map and
+  // not a per-picture query. A line shows a picture when its id sits in that
+  // line's `images`, and a line naming the same picture twice (a hand-edited row)
+  // shows it once. Computed on every read, never stored: the lines are the fact,
+  // and a counter kept next to the picture would be a second copy of it that
+  // could disagree — the same rule the picture browser follows for the reference
+  // count and for the identical copies.
+  imageUsageCounts(): Map<string, number> {
+    const counts = new Map<string, number>();
+    const rows = this.db().prepare("SELECT data FROM messages").all() as Array<{ data: string }>;
+    for (const row of rows) {
+      let message: ChatMessage;
+      try {
+        message = JSON.parse(row.data) as ChatMessage;
+      } catch {
+        continue;
+      }
+      if (!Array.isArray(message.images)) continue;
+      for (const image of new Set(message.images)) {
+        if (!image) continue;
+        counts.set(image, (counts.get(image) ?? 0) + 1);
+      }
+    }
+    return counts;
+  }
+
   // Points every card of every chat at another picture, and takes the status
   // maps along. Used when a picture file is renamed: an id is a path, so a
   // rename that left the cards pointing at the old name would break them.

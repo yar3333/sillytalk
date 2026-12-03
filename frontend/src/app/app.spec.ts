@@ -1760,19 +1760,23 @@ describe('PictureLibrary — the picture grid', () => {
     ];
   });
 
-  it('shows every picture as a tile with its words, and marks the one whose file is gone', async () => {
+  it('shows every picture as a tile, and marks the one whose file is gone', async () => {
     const { el } = await render();
     expect(tiles(el)).toHaveLength(4);
     const tile = tileOf(el, boat);
-    expect(tile.textContent).toContain('a-red-boat-1a2b3c.png');
-    expect(tile.textContent).toContain('a red boat on a calm lake');
+    expect(tile.querySelector('.lib-id')!.textContent).toContain('a-red-boat-1a2b3c.png');
+    // the words of a picture are NOT printed on a tile: the picture is its own
+    // statement and the dialog opened by a click is where its caption and its
+    // prompt are read — here they only pushed the id off the card
+    expect(tile.textContent).not.toContain('a red boat on a calm lake');
+    expect(tile.querySelector('.tile-desc')).toBeNull();
     // a record whose file is gone is shown as gone, not hidden: it is a picture
     // the user can still point at another file, or clear
     expect(tileOf(el, lost).classList.contains('gone')).toBe(true);
     expect(tileOf(el, lost).querySelector('.tile-gone')).not.toBeNull();
   });
 
-  it('groups the tiles by the folder that owns them, each group with its own rule and name', async () => {
+  it('groups the tiles by the folder that owns them, each group with its own rule, name and folder', async () => {
     const { el } = await render();
     const heads = [...el.querySelectorAll('[data-testid=picture-group] .group-title')].map(
       (h) => h.textContent!.trim(),
@@ -1782,6 +1786,12 @@ describe('PictureLibrary — the picture grid', () => {
     // separates it from the one above
     expect(heads).toEqual(['Chat — Harbour', 'Character — Alice', 'Persona — Carol', 'Chat — chat-9']);
     expect(el.querySelectorAll('.group-rule').length).toBe(4);
+    // the head names the FOLDER too: it is the prefix every id under it starts
+    // with, so the group says where on disk it is and not only who owns it
+    const keys = [...el.querySelectorAll('[data-testid=picture-group] .group-key')].map(
+      (h) => h.textContent!.trim(),
+    );
+    expect(keys).toEqual(['chats/chat-1', 'characters/alice', 'users/carol', 'chats/chat-9']);
     // a folder nothing names any more keeps its path rather than an invented name
     expect(heads[3]).toBe('Chat — chat-9');
   });
@@ -1880,29 +1890,43 @@ describe('PictureLibrary — the picture grid', () => {
     expect(order(el)).toEqual([boat, anchor, own, lost]);
   });
 
-  it('a picture used as a reference shows the count on its tile', async () => {
-    // the count is the server's (it counts the other rows' refs on every read) —
-    // the grid only says the number it was given
+  it('writes on the picture how often it is used — in a chat, and as a reference', async () => {
+    // Both numbers are the server's (it counts the chat lines and the other rows'
+    // refs on every read) — the grid only says the numbers it was given. They sit
+    // on the corner of the picture itself, because the picture is what the eye
+    // lands on and a badge under it is read after the picture is already judged.
     listed = listed.map((p) =>
-      p.id === anchor ? { ...p, referencedBy: 2 } : p.id === boat ? { ...p, referencedBy: 1 } : p,
+      p.id === anchor
+        ? { ...p, referencedBy: 2, shownIn: 3 }
+        : p.id === boat
+          ? { ...p, referencedBy: 1, shownIn: 1 }
+          : p,
     );
     const { el } = await render();
-    expect(tileOf(el, boat).querySelector('.lib-refs')!.textContent).toContain('1 ref');
-    expect(tileOf(el, boat).querySelector('.lib-refs')!.textContent).not.toContain('refs');
-    expect(tileOf(el, anchor).querySelector('.lib-refs')!.textContent).toContain('2 refs');
-    // a picture named by nobody carries no badge
-    expect(tileOf(el, own).querySelector('.lib-refs')).toBeNull();
+    const boatCorner = tileOf(el, boat).querySelector('.tile-use')!;
+    expect(boatCorner.querySelector('.use-refs')!.textContent).toContain('1 ref');
+    expect(boatCorner.querySelector('.use-refs')!.textContent).not.toContain('refs');
+    expect(boatCorner.querySelector('.use-shown')!.textContent).toContain('1 chat');
+    expect(tileOf(el, anchor).querySelector('.use-refs')!.textContent).toContain('2 refs');
+    expect(tileOf(el, anchor).querySelector('.use-shown')!.textContent).toContain('3 chats');
+    // the corner is too small to say what it counts — the hover hint does
+    expect(boatCorner.getAttribute('title')).toContain('shown in 1 chat line(s)');
+    expect(boatCorner.getAttribute('title')).toContain('used as a reference by 1 other picture(s)');
+    // a picture nobody uses carries no corner at all
+    expect(tileOf(el, own).querySelector('.tile-use')).toBeNull();
   });
 
   it('says when the same bytes live at another path (a copy the user or a clone made)', async () => {
     const copy = 'chat-2/a-red-boat-4d5e6f.png';
     listed = listed.map((p) => (p.id === boat ? { ...p, sameAs: [copy] } : p));
     const { el } = await render();
-    const badge = tileOf(el, boat).querySelector('.lib-same')!;
+    // the copies are a corner chip like the other counts — the text under a tile
+    // is its id and nothing else
+    const badge = tileOf(el, boat).querySelector('.tile-use .use-copies')!;
     expect(badge.textContent!.trim()).toBe('1 copy');
-    // the badge names the other file, so the user can decide which one to keep
+    // the chip names the other file, so the user can decide which one to keep
     expect(badge.getAttribute('title')).toContain(copy);
-    expect(tileOf(el, anchor).querySelector('.lib-same')).toBeNull();
+    expect(tileOf(el, anchor).querySelector('.use-copies')).toBeNull();
   });
 });
 
@@ -2040,12 +2064,47 @@ describe('PictureDialog — a picture of the data folder', () => {
     expect(el.querySelectorAll('[data-testid=picture-ref-remove]')).toHaveLength(1);
     expect((el.querySelector('[data-testid=picture-id-input]') as HTMLInputElement).value).toBe(boat);
     // the number the server counts on every read — what tells the user whether a
-    // rename has followers
-    expect(el.querySelector('[data-testid=picture-used-by]')!.textContent).toContain('by 2 other');
+    // rename has followers, written on the corner of the picture it describes
+    const usedBy = el.querySelector('[data-testid=picture-used-by]')!;
+    expect(usedBy.textContent!.trim()).toBe('2 refs');
+    expect(usedBy.getAttribute('title')).toContain('Used as a reference by 2 other picture(s)');
+    // a picture no chat line shows carries no chats chip — the corner says nothing
+    // when it has nothing to say
+    expect(el.querySelector('[data-testid=picture-use-shown]')).toBeNull();
     // a picture of the folder is not a line, so it has no kind pick and no
     // "point the line at another picture" select
     expect(el.querySelector('[data-testid=picture-kind-generated]')).toBeNull();
     expect(el.querySelector('[data-testid=picture-id]')).toBeNull();
+  });
+
+  it('writes on the corner of the picture how often it is used — in a chat, and as a reference', async () => {
+    listed = listed.map((p) => (p.id === boat ? { ...p, shownIn: 3 } : p));
+    const el = await renderLibrary(boat);
+    const corner = el.querySelector('.preview-use')!;
+    // two chips, because "is it used" is two questions: a person looking at it in
+    // a conversation, and the generator looking at it as another picture's face
+    expect(corner.querySelector('[data-testid=picture-use-shown]')!.textContent!.trim()).toBe('3 chats');
+    expect(corner.querySelector('[data-testid=picture-used-by]')!.textContent!.trim()).toBe('2 refs');
+    expect(corner.querySelector('[data-testid=picture-use-shown]')!.getAttribute('title')).toContain(
+      'Shown in 3 chat line(s)',
+    );
+  });
+
+  it('keeps the explanation of a field in its tooltip, not in a paragraph under it', async () => {
+    const el = await renderLibrary(boat);
+    // the field is the hover target: its label and its textarea both carry the
+    // rule, because the thing you look at to understand a field IS the field
+    const description = el.querySelector('[data-testid=picture-description]')!.closest('label')!;
+    expect(description.getAttribute('title')).toContain('Save is still the write');
+    const prompt = el.querySelector('[data-testid=picture-prompt]')!.closest('label')!;
+    expect(prompt.getAttribute('title')).toContain('<image1>');
+    const refs = el.querySelector('[data-testid=picture-ref-remove]')!.closest('.field')!;
+    expect(refs.getAttribute('title')).toContain('a redraw keeps the same faces');
+    // and the paragraphs are really gone — the room they took belonged to the
+    // picture and its fields
+    const printed = [...el.querySelectorAll('.dialog-hint')].map((h) => h.textContent).join(' ');
+    expect(printed).not.toContain('Save is still the write');
+    expect(printed).not.toContain('Draw it again');
   });
 
   it('Save writes the row of the picture — the kind and the shape with it', async () => {

@@ -310,7 +310,10 @@ backend/               Express API; also serves the built frontend
                        replaceMessageImageId),
                        the per-image generation status (setMessageImageStatus),
                        the chat-exists check a queued image job asks for
-                       (exists()) and the rename support for the picture
+                       (exists()), the picture browser's usage count
+                       (imageUsageCounts — one pass over the messages table, how many LINES show each
+                       picture id, counted once per line; never stored, because a line is the only
+                       authority on what it shows) and the rename support for the picture
                        browser (repointImageId — the lines and the status maps
                        of every chat follow a renamed picture; repointImageIds
                        applies several replacements in ONE pass, which is what a
@@ -1337,11 +1340,17 @@ override the individual folders; `SILLYTALK_LISTEN` overrides the listen address
   clicked is worse than a stray row — the file is the other button's business). The id travels in
   the body, never in the URL (it is a path).
   Every entry also carries `referencedBy` — how many OTHER pictures name it in the reference set
-  of their prompt — and `sameAs` — the other files holding exactly these bytes (same extension,
-  size and sha256). Both are **computed on every read, never stored**: a reference is a fact
-  about another row and a stored counter would be a second copy that could disagree, and two
+  of their prompt — `shownIn` — how many chat LINES show it (`ChatsService.imageUsageCounts`, one pass
+  over the `messages` table, a picture counted once per line however many times its id appears there) —
+  and `sameAs` — the other files holding exactly these bytes (same extension,
+  size and sha256). All three are **computed on every read, never stored**: a reference is a fact
+  about another row, a usage count is a fact about somebody else's message, and a stored counter would
+  be a second copy that could disagree; and two
   byte-identical files are two pictures (a cloned chat owns its copy, a name is a path), so the
   table does not forbid them — it says they exist, which is what a user needs before deleting one.
+  `shownIn` is here because `referencedBy` alone answers the wrong question: a picture the generator was
+  never told to look at can still be the one the conversation keeps showing, and that is the picture
+  whose caption is worth fixing.
   `PictureLibraryService.browse` counts with one pass over the table (`refCounts` over all rows),
   `get` scans once per read; a row naming itself (a hand-edited table) does not count itself.
 - **Image generation runs in the BACKGROUND.** Each generation (a requested picture — the 🎨
@@ -1814,7 +1823,24 @@ that needs the databases resolves them here — the one place allowed to.
   bottom input's edit mode is for text messages only). `ImageStore.pictureEdit` is its target and says
   which of the three this is — `{ kind: 'message', messageId, image }`, `{ kind: 'library', id }` or
   `{ kind: 'new' }`: a picture of a line is saved through the chat, a picture of the data folder
-  through the images table, a new one is created there. A picture is one of two
+  through the images table, a new one is created there.
+  **The dialog has two layouts and ONE decision.** On a portrait window it is what it always was — the
+  preview above the fields, one column. On a landscape one the window is wide (`.modal-picture` in
+  `app.scss`, 520px → 1040px under `@media (min-aspect-ratio: 1.05/1) and (min-width: 900px)`) and the
+  dialog puts the **picture on the left and the fields on the right**, because a wide monitor is exactly
+  the case where the old stack wasted the whole right half of the screen next to a picture the user is
+  supposed to be looking at while he argues with its prompt. The breakpoint lives ONLY in `app.scss`,
+  with the other window sizes — `picture-dialog.scss` holds no viewport media query at all: its
+  `.dialog-body` is one `flex-wrap` rule whose two columns ask for the room they need
+  (`.preview-col` 280px, `.fields-col` 340px) and simply stack when the window cannot give both, so a
+  narrow window is not a special case here but the ordinary consequence of the same rule. The dialog
+  measures ITSELF (`:host { container-type: inline-size }`) and the only number that is duplicated is
+  the container query that lets the preview grow once the columns stand side by side — documented as
+  the sum of the two flex-bases plus the gap and the padding, and it changes how BIG the picture is,
+  never where anything sits. The preview column is `position: sticky` (the fields are about THIS picture,
+  so losing it off the top while reading a prompt is what the two columns were made to avoid) and
+  `.dialog-actions` is a full-width line of its own outside both, still pinned to the bottom.
+  A picture is one of two
   things, and the dialog's kind says which: **generated** — a prompt (with "Prompt and references",
   which turns the description into what the generator reads plus the pictures it names and the shape
   it judged the sentence needs, and "Make it
@@ -1859,13 +1885,28 @@ that needs the databases resolves them here — the one place allowed to.
   (nothing else polls a picture that sits in no dialogue, and the generator's own reason is the answer
   the user needs); a picture of a line keeps the usual background job and the chat's polling.
   **What the browser's editor pane used to hold is here now**: the **ID** field of a picture of the
-  data folder with its **Rename** action right beside it (`.id-row`), the **"Used as a reference by N
-  other picture(s)"** hint under it (`picture-used-by`), and the **two halves of a removal** — **Delete
+  data folder with its **Rename** action right beside it (`.id-row`), and the **two halves of a removal**
+  — **Delete
   file** (`picture-delete-file`, a picture that has one) and **Forget record** (`picture-forget`, a row
   whose file is gone), never both at once and each armed by a second click. For a NEW picture the same
   field means the opposite — where the file is going to live — and neither Rename nor Draw exists until
   it does; after Create the dialog keeps editing the picture it made, so "create it, then draw it" is
   one continuous action.
+  **A field's explanation is its tooltip, never a paragraph under it.** Every `.dialog-hint` that said
+  how the app works ("Both only fill this field — Save is still the write", the `<image1>` tag rule,
+  what a rename drags along, where a file picked from disk goes) is now the `title` of the field's own
+  `<label>`/`.field` element — the thing you look at to understand a field IS the field, and three
+  paragraphs of instruction pushed the fields off the window. What stays printed is only what is TRUE of
+  THIS picture right now: the "From disk: <name>" line, the `orphan` line that says whether a record is
+  waiting for its generator or has lost its file, and the `missing()` reason. The rule generalises:
+  state on the screen, rules in the tooltip.
+  **The preview carries the same usage corner the tile of the browser does** (`.preview-use`):
+  `N chat(s)` (`picture-use-shown`, `shownIn`) and `N refs` (`picture-used-by`, `referencedBy`), each
+  only when non-zero, each with the hover hint that says what it counts. The counts come from the
+  catalog this dialog fetched itself (`pictureRow`), not from the browser's store — a dialog opened by
+  the ✎ of a chat line has never opened the browser, and its table would be empty. This is why the
+  "Used as a reference by N other picture(s)" line under the ID field is GONE: the corner says the same
+  number where the picture it describes is, and a second copy of a count is a second thing to keep true.
   The dialog is destroyed/re-initialized per picture, so it always reads it from the store, and it
   closes itself when the line is gone, when the message no longer carries the picture, when the chat
   was switched away from, or when the record of a library picture was forgotten.
@@ -1881,18 +1922,28 @@ that needs the databases resolves them here — the one place allowed to.
   way into each picture. The tiles come from `GET /api/pictures` and are **grouped by the folder their
   id names** — `characters/<id>/`, `users/<id>/`, `chats/<id>/` — each group behind a horizontal rule
   (`.group-rule`) with a head naming its OWNER ("Character — Alice", "Persona — Carol",
-  "Chat — Harbour", read off the catalogs and `chatTitleOf`), because the folder inside an id is the
+  "Chat — Harbour", read off the catalogs and `chatTitleOf`) **and the folder itself** (`.group-key`:
+  `characters/alice`, `chats/2026-12-03_12-55-57`), because the folder inside an id is the
   app's only statement of whose a picture is and a flat grid of a thousand unlabeled tiles tells you
-  nothing a folder listing does not. A folder nothing names any more (its card was deleted, or the user
+  nothing a folder listing does not — and the name alone never says whether a group is a character's
+  pictures or a chat that happens to be named like one, which is what the prefix right beside it answers.
+  A folder nothing names any more (its card was deleted, or the user
   made it himself) keeps its **path** rather than an invented name — the grid never makes up a name for
-  a picture that has none. A tile shows the thumbnail, the file name, the description, the **"N refs"
-  badge** when other pictures name it as their reference (`referencedBy`, the server's number — no
-  badge for zero, so the common case stays clean), the **"N copies"** badge (`sameAs`, the other ids in
-  its hover hint — the table keeps byte-identical files as separate pictures, so the browser names them
-  instead of letting the user find out by accident), a "drawn from a prompt" mark for a picture that
-  can be drawn again, and the **whole id** (`.lib-id`, wrapping onto more lines with
-  `overflow-wrap: anywhere`, because a long path has no word to break on): the id is where the file
-  lives, what the editor's ID field writes and what the filter matches, so the tile hides none of it. A
+  a picture that has none. A tile shows the thumbnail and, under it, **the whole id and nothing else**
+  (`.lib-id`, wrapping onto more lines with `overflow-wrap: anywhere`, because a long path has no word to
+  break on): the id is where the file lives, what the editor's ID field writes and what the filter
+  matches, so it is the one thing a tile cannot be read without — while the description and the prompt are
+  what the dialog a click opens says, and printing them here only put a paragraph under a picture that
+  repeats what the picture shows (the same rule the chat itself follows) and pushed the id off the card.
+  What a picture is worth IS written on it, in its top-right corner (`.tile-use`):
+  the **"N chat(s)"** count of the lines that show it (`shownIn`), the **"N refs"** of the other pictures
+  that name it as their reference (`referencedBy`) and the **"N copies"** of the same bytes at another
+  path (`sameAs`) — each only when non-zero, so a fresh picture has a clean corner, with the hover hint
+  saying what each number counts. All three are the **server's numbers, computed on every read and never
+  stored**: a reference is a fact about another row and a usage count is a fact about somebody else's
+  message, so a stored copy of either would be a second copy that can disagree. The copies matter because
+  the table keeps byte-identical files as separate pictures (a name is a path, and a cloned chat owns its
+  copy), so the browser names them instead of letting the user find out by accident. A
   record whose file is gone is dimmed (`.gone`), not hidden — it is a picture the user can still point
   at another file or clear — and it says WHICH kind of missing it is: "✕ the file is gone" or "nothing
   drawn yet" when the row has a prompt, because a picture waiting for its generator and a picture that
@@ -2289,18 +2340,23 @@ that needs the databases resolves them here — the one place allowed to.
   whose file is not there yet, absent for a new one that has no path), `picture-save` (Save / Create)
   and `picture-cancel` (Close / Cancel). A picture of the data folder is edited in this same dialog, so
   it also carries the `picture-id-input` with
-  `picture-rename` right of the field (disabled until the id differs), the
-  `picture-used-by` hint line under it, and the two halves of a removal — `picture-delete-file` for a
+  `picture-rename` right of the field (disabled until the id differs), the usage corner of the preview
+  (`picture-use-shown` "N chat(s)" and `picture-used-by` "N refs", each only when non-zero), and the two
+  halves of a removal — `picture-delete-file` for a
   picture that has a file and `picture-forget` for one whose file is gone (never both; both are armed by
   a second click and carry the `armed` class meanwhile). The picture BROWSER (the ⋮ menu →
   `picture-library` opens the `picture-library` modal, closed by `picture-library-close`) is the GRID
   and its toolbar only: `picture-filter` (the search), `picture-sort` (the order pick: `newest` / `id`),
-  `picture-add` ("+ Add picture"), `picture-group` (one group — its `.group-title` names the owner and
-  its `.group-rule` is the horizontal line that separates the groups),
+  `picture-add` ("+ Add picture"), `picture-group` (one group — its `.group-title` names the owner, its
+  `.group-key` the FOLDER that name was read from (`characters/alice`, `chats/<id>` — the prefix every id
+  under the head starts with) and its `.group-rule` is the horizontal line that separates the groups),
   `picture-row` (ONE TILE: a click opens the editor for that picture; `.gone` = its file is gone, with a
-  `.tile-gone` mark inside saying "the file is gone" or "nothing drawn yet", a `.lib-refs` "N ref(s)"
-  badge when other pictures use it, a `.lib-same` "N copy/copies" badge when the same bytes live at
-  another path, a `.lib-draws` mark when it has a prompt and a `.lib-id` line with the WHOLE path), and
+  `.tile-gone` mark inside saying "the file is gone" or "nothing drawn yet"; the counts of the picture are
+  chips on its TOP-RIGHT CORNER (`.tile-use`) — `.use-shown` "N chat(s)" for how many chat lines show it,
+  `.use-refs` "N ref(s)" for how many other pictures use it as a reference, `.use-copies` "N copy/copies"
+  for the same bytes at another path, each only when non-zero and the whole corner carrying the hover
+  hint that says what each counts — and the ONLY text under the picture is its `.lib-id` line with the
+  WHOLE path: the caption and the prompt belong to the dialog a click opens), and
   `picture-empty`.
   The entity dialogs: `character-dialog`/`user-dialog`/
   `model-dialog` + `char-name-input`/`user-name-input`/`model-name-input`/`model-id-input` and

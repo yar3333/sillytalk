@@ -3,6 +3,14 @@
    preview, the two kind buttons, the ID field with its Rename and the two
    halves of a removal. One dialog for a picture of a chat line, a picture of
    the data folder and a picture that does not exist yet. */
+
+/* The dialog measures ITSELF, not the monitor: how wide the window is gets
+   decided once, in app.scss (.modal-picture), and all this file needs to know is
+   how much of it it actually got. */
+:host {
+  container-type: inline-size;
+}
+
 input[type='text'],
 select,
 textarea {
@@ -70,14 +78,24 @@ textarea {
 }
 
 .dialog-body {
+  /* The two columns and the stack are ONE rule, not two layouts: the picture
+     column and the fields column each ask for the room it needs, and the body
+     wraps them under each other when it cannot give both. So this file holds no
+     breakpoint — the window's width (app.scss, .modal-picture) is the single
+     decision, and a narrow window simply cannot fit the two minimums side by
+     side. */
   display: flex;
-  flex-direction: column;
-  gap: 12px;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  align-content: flex-start;
+  gap: 12px 24px;
   /* no bottom padding: the actions bar below carries it, so nothing scrolls in
      a band under a bar that is supposed to cover it */
   padding: 16px 16px 0;
   min-width: 340px;
-  max-width: 560px;
+  /* no max-width: the window owns the width. A cap here would be a second,
+     contradicting answer to "how wide is this dialog", and the wide layout is
+     exactly the case such a cap would silently undo. */
   /* The dialog is a scrolling pane of the modal (the host is a flex item with
      min-height:0): on a short window the fields scroll under the pinned
      actions instead of pushing them out of the modal's cropped bottom. */
@@ -85,7 +103,46 @@ textarea {
   min-height: 0;
   overflow-y: auto;
 
+  /* The picture, on the left when there is a right. It sticks while the fields
+     scroll because the fields are about THIS picture — losing it off the top
+     while reading a prompt is what the two columns were made to avoid. */
+  .preview-col {
+    flex: 1 1 280px;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    position: sticky;
+    top: 0;
+  }
+
+  .fields-col {
+    flex: 2 1 340px;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  /* The picture the preview column can really use once it stands beside the
+     fields instead of above them. The condition is the width at which the two
+     columns stop wrapping — 280 + 340 + the 24px gap + the body's 32px of
+     padding — and a container query cannot read the numbers the columns are
+     built from, so this is their sum: change a minimum there, change it here.
+     It only ever changes how big the picture is, never where anything sits, so
+     the two can only disagree about size, not about layout. */
+  @container (min-width: 676px) {
+    .preview img {
+      max-height: 62vh;
+    }
+  }
+
   /* the picture the dialog is about: capped so the fields stay in view */
+  .preview {
+    /* the ground the usage counts are written on (see .preview-use) */
+    position: relative;
+  }
+
   .preview img {
     display: block;
     width: 100%;
@@ -94,6 +151,43 @@ textarea {
     border-radius: 8px;
     border: 1px solid var(--border);
     background: rgba(0, 0, 0, 0.3);
+  }
+
+  /* How much this picture is used, on its own corner — the same chips the tile of
+     the browser carries, so the two say the same thing in the same place. The
+     corner of a picture can be any colour at all, so each chip carries its own
+     dark ground rather than relying on the picture's. */
+  .preview-use {
+    position: absolute;
+    top: 6px;
+    right: 6px;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 2px;
+    // the preview is not a control, but a chip must never be the reason a click
+    // lands somewhere else in the dialog
+    pointer-events: none;
+  }
+
+  .preview-use span {
+    font-size: 10px;
+    line-height: 1.6;
+    padding: 0 5px;
+    border-radius: 6px;
+    background: rgba(0, 0, 0, 0.75);
+    border: 1px solid var(--border);
+    white-space: nowrap;
+  }
+
+  /* seen in a conversation */
+  .use-shown {
+    color: #cfe3ff;
+  }
+
+  /* looked at by the generator as another picture's reference */
+  .use-refs {
+    color: #b6d8b6;
   }
 
   /* no picture to show: the record of one whose file is gone, or a new one that
@@ -202,13 +296,6 @@ textarea {
     }
   }
 
-  /* how many pictures use this one as a reference — the number the server counts
-     on every read; it is what tells the user whether a rename has followers */
-  .used-by {
-    margin-top: 5px;
-    color: #9a9;
-  }
-
   /* what a record without a file is: a picture waiting for its generator, or one
      whose file the user removed and whose words can still be handed to another */
   .orphan {
@@ -315,6 +402,9 @@ textarea {
     justify-content: flex-end;
     align-items: center;
     gap: 8px;
+    /* a line of its own, across both columns: the bar is the way out of the whole
+       edit, not the last field of the right-hand column */
+    flex: 1 1 100%;
     margin: auto -16px 0;
     padding: 8px 16px 16px;
     border-top: 1px solid var(--border);

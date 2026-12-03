@@ -1202,12 +1202,16 @@ test('UX 20: the picture grid edits a picture through the one dialog', async ({ 
   await expect(page.getByTestId('picture-row').first()).toBeVisible();
 
   // The groups are the folders: a rule separates the pictures of one owner from
-  // the next and the head names that OWNER rather than a path — the folder inside
-  // an id is the app's only statement of whose a picture is, so the grouping says
-  // exactly that and nothing else would.
+  // the next and the head names that OWNER and the FOLDER itself — the folder
+  // inside an id is the app's only statement of whose a picture is, and the
+  // prefix is what every id under the head starts with, so the head says where on
+  // disk the group is as well as who it belongs to.
   const heads = (await page.locator('.group-title').allTextContents()).map((t) => t.trim());
   expect(heads).toContain('Character — Alice');
   expect(heads.some((h) => h.startsWith('Chat — '))).toBe(true);
+  const keys = (await page.locator('.group-key').allTextContents()).map((t) => t.trim());
+  expect(keys).toContain('characters/alice');
+  expect(keys.some((k) => k.startsWith('chats/'))).toBe(true);
   await expect(page.locator('.lib-group').first().locator('.group-rule')).toBeVisible();
   await page.screenshot({ path: `${SHOTS}/ux-20b-library.png` });
 
@@ -1277,16 +1281,23 @@ test('UX 20: the picture grid edits a picture through the one dialog', async ({ 
   await api('/pictures', 'PATCH', { id: secondId, refs: [newId] });
 
   // Re-read the browser: the tile of the referenced picture carries the server's
-  // count, the one used by nobody carries no badge, and a tile that has a prompt
-  // says it can be drawn again.
+  // count, the one used by nobody carries no badge.
   await page.getByTestId('picture-cancel').click();
   await expect(page.getByTestId('picture-dialog')).toBeHidden();
   await page.getByTestId('picture-library-close').click();
   await page.getByTestId('menu').click();
   await page.getByTestId('picture-library').click();
-  await expect(tileOf(newId).locator('.lib-refs')).toContainText('1 ref');
-  await expect(tileOf(secondId).locator('.lib-refs')).toHaveCount(0);
-  await expect(tileOf(newId).locator('.lib-draws')).toBeVisible();
+  await expect(tileOf(newId).locator('.use-refs')).toContainText('1 ref');
+  await expect(tileOf(secondId).locator('.use-refs')).toHaveCount(0);
+  // The same corner also says this picture is SHOWN in a line — the neutral card
+  // of the 📷 turn is where it really lives. Two numbers because they answer two
+  // questions: seen by a person, and looked at by the generator as a reference.
+  await expect(tileOf(newId).locator('.use-shown')).toContainText('1 chat');
+  // And the text UNDER the picture is its id alone: the caption and the prompt
+  // are what the dialog a click opens says, and printed here they only pushed the
+  // one thing a tile cannot be read without — where the file lives — off the card.
+  await expect(tileOf(newId).locator('.lib-id')).toHaveText(newId);
+  await expect(tileOf(newId).locator('.tile-name, .tile-desc, .lib-draws')).toHaveCount(0);
 
   // The sort pick: "By ID" orders the grid by the path. The filter narrows it to
   // this chat first: the shared test data of the suite holds pictures of earlier

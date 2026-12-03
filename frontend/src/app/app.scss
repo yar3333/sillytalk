@@ -96,15 +96,34 @@
   max-width: 520px;
 }
 
+/* The picture editor has TWO layouts, and the breakpoint that chooses between
+   them lives HERE, in the window — not a second time inside the dialog. A
+   portrait or narrow monitor gets the narrow stack the dialog has always had; a
+   landscape one gets a window wide enough for the picture to sit on the left and
+   all its fields on the right. picture-dialog.scss only reacts to the room this
+   gives it (its two columns wrap under each other when they do not both fit), so
+   the two files cannot disagree about when the layout changes. The min-width is
+   part of the condition because a 900x880 window is landscape by ratio and still
+   too narrow to show a picture and a form side by side. */
+.modal-picture {
+  max-width: 520px;
+}
+
+@media (min-aspect-ratio: 1.05/1) and (min-width: 900px) {
+  .modal-picture {
+    max-width: 1040px;
+  }
+}
+
 /* The "Chat settings" dialog: ~1.5x the "New chat" width — the system-prompt
    textarea wants the room. */
 .modal-chat-settings {
   max-width: 540px;
 }
 
-/* The picture browser: a list of thumbnails beside the editor of one picture,
-   and the list rows carry the full id (the whole path of the file), so the side
-   column and the window are as wide as the shell can give them. */
+/* The picture browser: a grid of tiles as wide as the shell can give them,
+   because the tiles carry the whole id of the picture (the path of the file) and
+   a grid of narrow columns would wrap every one of them onto three lines. */
 .modal-library {
   max-width: 1180px;
 }

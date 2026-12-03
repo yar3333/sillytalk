@@ -106,8 +106,9 @@ select {
   gap: 8px;
 }
 
-/* the group's own line: its name, the rule that separates it from the group
-   above, and how many pictures it holds */
+/* the group's own line: the name of its owner, the folder that name was read
+   from, the rule that separates it from the group above, and how many pictures
+   it holds */
 .group-head {
   display: flex;
   align-items: center;
@@ -116,6 +117,18 @@ select {
   font-size: 12px;
   font-weight: 600;
   color: var(--muted);
+}
+
+/* the id prefix every picture under this head starts with — the folder itself,
+   in the same monospace the tiles print ids in, and dimmed against the owner's
+   name so the two read as a label and its address rather than two names */
+.group-key {
+  font-weight: 400;
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 11px;
+  color: var(--muted);
+  opacity: 0.8;
+  white-space: nowrap;
 }
 
 .group-rule {
@@ -171,6 +184,49 @@ select {
   background: #000;
 }
 
+/* The picture and the counts written on its corner. The counts belong to the
+   picture, not to the text under it: the eye lands on the image first, and a
+   number below it is read only after the picture has already been judged. */
+.tile-shot {
+  position: relative;
+  display: block;
+  min-width: 0;
+}
+
+.tile-use {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+  // the tile IS the button — a count must not eat its click
+  pointer-events: none;
+}
+
+.tile-use span {
+  font-size: 10px;
+  line-height: 1.6;
+  padding: 0 5px;
+  border-radius: 6px;
+  // the corner of a picture can be any colour at all, so the chip carries its own
+  // dark ground rather than relying on the tile's
+  background: rgba(0, 0, 0, 0.75);
+  border: 1px solid var(--border);
+  white-space: nowrap;
+}
+
+/* seen in a conversation */
+.use-shown {
+  color: #cfe3ff;
+}
+
+/* looked at by the generator as another picture's reference */
+.use-refs {
+  color: #b6d8b6;
+}
+
 .tile-gone {
   display: flex;
   align-items: center;
@@ -182,60 +238,11 @@ select {
   padding: 6px;
 }
 
-.tile-meta {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-
-.tile-name {
-  font-size: 12px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.tile-desc {
-  font-size: 11px;
-  color: var(--muted);
-  // two lines of caption, then an ellipsis: the description is the thing a tile
-  // is read by, and one line of it is rarely a sentence
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
-
-.tile-badges {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-/* how many other pictures name this one in their reference set — a small dim
-   badge; only pictures used by something carry it, so the common case stays clean */
-.lib-refs {
-  font-size: 10px;
-  color: #9a9;
-  white-space: nowrap;
-}
-
 /* the same bytes at another path — a cloned chat owns a copy of every picture it
-   had (a name is a path), so the tile says the copies exist rather than hiding
+   had (a name is a path), so the corner says the copies exist rather than hiding
    two identical rows under different ids */
-.lib-same {
-  font-size: 10px;
-  color: #99a;
-  white-space: nowrap;
-}
-
-/* the picture has a prompt, so the dialog it opens can draw it again */
-.lib-draws {
-  font-size: 10px;
-  color: #89a;
-  white-space: nowrap;
+.use-copies {
+  color: #b9b9cc;
 }
 
 /* the id is the whole path of the file — shown in full, not a tail: the id is

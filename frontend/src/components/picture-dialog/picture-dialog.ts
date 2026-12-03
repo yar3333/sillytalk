@@ -63,295 +63,321 @@ const ORIENTATIONS: ComfyUiOrientation[] = ['square', 'portrait', 'landscape'];
           </div>
         </div>
       } @else {
-        @if (previewUrl()) {
-          <div class="preview">
-            <img [src]="previewUrl()" alt="" />
-          </div>
-        } @else if (isLibrary() && !exists()) {
-          <div class="preview preview-gone">This file is no longer in the data folder.</div>
-        } @else if (isNew()) {
-          <div class="preview preview-gone">
-            Nothing here yet — pick a file, or write the prompt and let the generator draw it.
-          </div>
-        }
-        @if (pickedName()) {
-          <div class="dialog-hint">From disk: {{ pickedName() }}</div>
-        }
-
-        @if (isMessage()) {
-          <div class="kinds">
-            <label class="kind" [class.on]="kind() === 'generated'">
-              <input
-                type="radio"
-                name="picture-kind"
-                data-testid="picture-kind-generated"
-                [checked]="kind() === 'generated'"
-                (change)="setKind('generated')"
-              />
-              Generated
-            </label>
-            <label class="kind" [class.on]="kind() === 'file'">
-              <input
-                type="radio"
-                name="picture-kind"
-                data-testid="picture-kind-file"
-                [checked]="kind() === 'file'"
-                (change)="setKind('file')"
-              />
-              From a file
-            </label>
-          </div>
-        }
-
-        <!-- The description comes first: it is what the picture says about itself
-             (the caption under it, the sentence a model without vision is told
-             about it) and the input of the prompt below — the generator never
-             reads this text, it reads what this text is turned into. -->
-        <label class="field col">
-          <span>Description</span>
-          <textarea
-            rows="3"
-            data-testid="picture-description"
-            placeholder="What is on the picture (the caption under it)…"
-            [value]="description()"
-            (input)="setDescription($event)"
-          ></textarea>
-        </label>
-        <div class="row-actions">
-          @if (canUseChat() && !isLibrary()) {
-            <button
-              class="btn"
-              data-testid="picture-description-from-chat"
-              [disabled]="busy() !== null"
-              (click)="descriptionFromChat()"
-              title="Let the model say what the next picture of this conversation should show"
-            >
-              {{ busy() === 'describeChat' ? 'Thinking…' : 'From the chat' }}
-            </button>
+        <!-- Two columns when the window has room for them (a landscape monitor —
+             see .modal-picture): the picture here, everything that edits it in
+             .fields-col beside it. A narrow window cannot fit both minimums and
+             wraps them under each other, which is the stack this dialog has
+             always been. The actions bar stays OUT of both, a direct child of the
+             body, so Save/Cancel keep spanning the whole dialog. -->
+        <div class="preview-col">
+          @if (previewUrl()) {
+            <div class="preview">
+              <img [src]="previewUrl()" alt="" />
+              <!-- How much this picture is really used, on the corner of the
+                   picture itself — the same corner the tile of the browser
+                   carries, for the same reason: a number beside the picture is
+                   read after the picture has been judged, and here it would have
+                   to be read before the fields that are the point of the dialog.
+                   Two counts because they are two questions — is this picture
+                   SHOWN to anybody, and does the generator look at it as somebody
+                   else's reference. A picture can score zero on one and be the
+                   most-used thing in the folder on the other. -->
+              @if (shownIn() || usedBy()) {
+                <span class="preview-use">
+                  @if (shownIn()) {
+                    <span
+                      class="use-shown"
+                      data-testid="picture-use-shown"
+                      [title]="'Shown in ' + shownIn() + ' chat line(s)'"
+                      >{{ countLabel(shownIn(), 'chat', 'chats') }}</span
+                    >
+                  }
+                  @if (usedBy()) {
+                    <span
+                      class="use-refs"
+                      data-testid="picture-used-by"
+                      [title]="'Used as a reference by ' + usedBy() + ' other picture(s)'"
+                      >{{ countLabel(usedBy(), 'ref', 'refs') }}</span
+                    >
+                  }
+                </span>
+              }
+            </div>
+          } @else if (isLibrary() && !exists()) {
+            <div class="preview preview-gone">This file is no longer in the data folder.</div>
+          } @else if (isNew()) {
+            <div class="preview preview-gone">
+              Nothing here yet — pick a file, or write the prompt and let the generator draw it.
+            </div>
           }
-          <button
-            class="btn"
-            data-testid="picture-describe"
-            [disabled]="busy() !== null || !canDescribe()"
-            [title]="
-              canDescribe()
-                ? 'Let the model look at this picture and say what is on it'
-                : 'Open a chat first — its vision model describes the picture'
-            "
-            (click)="describe()"
-          >
-            {{ busy() === 'describeImage' ? 'Looking…' : 'Describe the picture' }}
-          </button>
+          @if (pickedName()) {
+            <div class="dialog-hint">From disk: {{ pickedName() }}</div>
+          }
         </div>
-        <div class="dialog-hint">
-          "From the chat" writes the idea of the picture from the conversation; "Describe the
-          picture" looks at the picture itself. Both only fill this field — Save is still the write.
-        </div>
+        <div class="fields-col">
+          @if (isMessage()) {
+            <div class="kinds">
+              <label class="kind" [class.on]="kind() === 'generated'">
+                <input
+                  type="radio"
+                  name="picture-kind"
+                  data-testid="picture-kind-generated"
+                  [checked]="kind() === 'generated'"
+                  (change)="setKind('generated')"
+                />
+                Generated
+              </label>
+              <label class="kind" [class.on]="kind() === 'file'">
+                <input
+                  type="radio"
+                  name="picture-kind"
+                  data-testid="picture-kind-file"
+                  [checked]="kind() === 'file'"
+                  (change)="setKind('file')"
+                />
+                From a file
+              </label>
+            </div>
+          }
 
-        @if (showsPrompt()) {
-          <label class="field col">
-            <span>Prompt</span>
+          <!-- The description comes first: it is what the picture says about itself
+               (the caption under it, the sentence a model without vision is told
+               about it) and the input of the prompt below — the generator never
+               reads this text, it reads what this text is turned into.
+               The explanation of a field is its TOOLTIP, not a paragraph under it:
+               a dialog of two columns is read by its fields, and three paragraphs
+               of instruction pushed the fields themselves off the window. What
+               stays printed is what is TRUE of this picture now (a file gone, a
+               count) — never a rule about how the app works. -->
+          <label
+            class="field col"
+            title="&quot;From the chat&quot; writes the idea of the picture from the conversation; &quot;Describe the picture&quot; looks at the picture itself. Both only fill this field — Save is still the write."
+          >
+            <span>Description</span>
             <textarea
               rows="3"
-              data-testid="picture-prompt"
-              placeholder="What is drawn: the subject, the action, the setting, the style…"
-              [value]="prompt()"
-              (input)="setPrompt($event)"
+              data-testid="picture-description"
+              placeholder="What is on the picture (the caption under it)…"
+              [value]="description()"
+              (input)="setDescription($event)"
             ></textarea>
           </label>
           <div class="row-actions">
+            @if (canUseChat() && !isLibrary()) {
+              <button
+                class="btn"
+                data-testid="picture-description-from-chat"
+                [disabled]="busy() !== null"
+                (click)="descriptionFromChat()"
+                title="Let the model say what the next picture of this conversation should show"
+              >
+                {{ busy() === 'describeChat' ? 'Thinking…' : 'From the chat' }}
+              </button>
+            }
             <button
               class="btn"
-              data-testid="picture-prompt-from-description"
-              [disabled]="busy() !== null || !description().trim()"
-              (click)="promptFromDescription()"
-              title="Turn the description into the generator's prompt and the pictures it draws the faces and places from"
+              data-testid="picture-describe"
+              [disabled]="busy() !== null || !canDescribe()"
+              [title]="
+                canDescribe()
+                  ? 'Let the model look at this picture and say what is on it'
+                  : 'Open a chat first — its vision model describes the picture'
+              "
+              (click)="describe()"
             >
-              {{ busy() === 'prompt' ? 'Thinking…' : 'Prompt and references' }}
-            </button>
-            <button
-              class="btn"
-              data-testid="picture-prompt-english"
-              [disabled]="busy() !== null || !prompt().trim()"
-              (click)="makeEnglish()"
-              title="Translate to English and shape it for the image generator"
-            >
-              {{ busy() === 'tune' ? 'Rewriting…' : 'Make it English' }}
+              {{ busy() === 'describeImage' ? 'Looking…' : 'Describe the picture' }}
             </button>
           </div>
-          <div class="dialog-hint">
-            The picture is redrawn from this prompt by the "Draw it again" button below (and by the
-            ↻ of its card in a chat). A reference picture is named inside the prompt by a tag —
-            &lt;image1&gt; is the first picture of the reference set below, &lt;image2&gt; the
-            second — so a clause can say what it draws from which.
-          </div>
-          <!-- The shape is the picture's own, not the generator's: "Prompt and
-               references" picks it from what the description shows and the user
-               corrects it here. The server turns the shape into the pixels its
-               model was trained at. -->
-          <label class="field">
-            <span>Orientation</span>
-            <select data-testid="picture-orientation" (change)="setOrientation($event)">
-              @for (o of orientations; track o) {
-                <option [value]="o" [selected]="o === orientation()">{{ o }}</option>
-              }
-            </select>
-          </label>
-          <!-- The reference set is the prompt's own: the prompt names these
-               pictures by their slot (<image1> is the first chip below), so
-               editing them is an edit of what the prompt means and it saves
-               together with it.
-               Removing one drops it from THIS picture's set only — the file and
-               every other picture that names it are untouched. A picture of the
-               data folder is picked from the same catalog the "from a file" kind
-               shows; a file from disk is filed into this conversation's folder
-               first (the app reuses a picture it already holds byte for byte)
-               and only then joins the set, because a prompt can only name a
-               picture that really has an id. -->
-          <div class="field col">
-            <span>Drawn from</span>
-            <div class="refs">
-              @for (id of refs(); track $index) {
-                <span class="ref" [title]="id">
-                  <img class="ref-thumb" [src]="thumb(id)" [alt]="id" loading="lazy" />
-                  <span class="ref-name">{{ baseName(id) }}</span>
-                  <button
-                    class="ref-x"
-                    data-testid="picture-ref-remove"
-                    title="Take this picture out of the reference set (the file itself stays)"
-                    (click)="removeRef($index)"
-                  >
-                    ✕
-                  </button>
-                </span>
-              } @empty {
-                <span class="refs-none">Nothing — this prompt draws from no picture.</span>
-              }
+
+          @if (showsPrompt()) {
+            <label
+              class="field col"
+              title="The picture is redrawn from this prompt by the &quot;Draw it again&quot; button below (and by the ↻ of its card in a chat). A reference picture is named inside the prompt by a tag — &lt;image1&gt; is the first picture of the reference set below, &lt;image2&gt; the second — so a clause can say what it draws from which."
+            >
+              <span>Prompt</span>
+              <textarea
+                rows="3"
+                data-testid="picture-prompt"
+                placeholder="What is drawn: the subject, the action, the setting, the style…"
+                [value]="prompt()"
+                (input)="setPrompt($event)"
+              ></textarea>
+            </label>
+            <div class="row-actions">
+              <button
+                class="btn"
+                data-testid="picture-prompt-from-description"
+                [disabled]="busy() !== null || !description().trim()"
+                (click)="promptFromDescription()"
+                title="Turn the description into the generator's prompt and the pictures it draws the faces and places from"
+              >
+                {{ busy() === 'prompt' ? 'Thinking…' : 'Prompt and references' }}
+              </button>
+              <button
+                class="btn"
+                data-testid="picture-prompt-english"
+                [disabled]="busy() !== null || !prompt().trim()"
+                (click)="makeEnglish()"
+                title="Translate to English and shape it for the image generator"
+              >
+                {{ busy() === 'tune' ? 'Rewriting…' : 'Make it English' }}
+              </button>
             </div>
-            <div class="ref-tools">
-              <select class="ref-add" data-testid="picture-ref-add" (change)="addRef($event)">
-                <option value="" [selected]="true">Add a picture of the data folder…</option>
-                @for (option of refOptions(); track option.id) {
-                  <option [value]="option.id">{{ option.id }}</option>
+            <!-- The shape is the picture's own, not the generator's: "Prompt and
+                 references" picks it from what the description shows and the user
+                 corrects it here. The server turns the shape into the pixels its
+                 model was trained at. -->
+            <label class="field">
+              <span>Orientation</span>
+              <select data-testid="picture-orientation" (change)="setOrientation($event)">
+                @for (o of orientations; track o) {
+                  <option [value]="o" [selected]="o === orientation()">{{ o }}</option>
                 }
               </select>
-              <label class="btn file-pick" title="A picture from your disk, added to this conversation">
-                {{ refBusy() ? 'Adding…' : 'From disk…' }}
-                <input
-                  type="file"
-                  hidden
-                  accept="image/*"
-                  data-testid="picture-ref-file"
-                  (change)="addRefFromFile($event)"
-                />
-              </label>
-            </div>
-          </div>
-          <div class="dialog-hint">
-            The prompt names these pictures in this order (&lt;image1&gt; is the first of them,
-            &lt;image2&gt; the second), so they are saved with it — a redraw keeps the same faces.
-            Taking one out changes only this picture; a picture added from disk is saved into this
-            chat's folder and reused when you already have exactly that one.
-          </div>
-        }
-
-        @if (isMessage() && kind() === 'file') {
-          <label class="field">
-            <span>Picture</span>
-            <select class="grow" data-testid="picture-id" (change)="setChosen($event)">
-              <option value="" [selected]="chosenId() === ''">— a picture of the data folder —</option>
-              @for (id of idOptions(); track id) {
-                <option [value]="id" [selected]="id === chosenId()">{{ id }}</option>
-              }
-            </select>
-          </label>
-          <div class="row-actions">
-            <label class="btn file-pick" title="Pick a picture from your disk">
-              Pick a file…
-              <input type="file" hidden accept="image/*" data-testid="picture-file" (change)="onPickFile($event)" />
             </label>
-            @if (pickedName()) {
-              <button class="btn" (click)="clearPick()">Use the chosen picture</button>
-            }
-          </div>
-          <div class="dialog-hint">
-            {{ catalogLoading() ? 'Reading the pictures of the data folder…' : 'The relative path is the id the card will carry.' }}
-            A file picked from disk is saved into this chat's folder — a copy of a picture you
-            already have is reused, not duplicated.
-          </div>
-        }
-
-        <!-- The ID of a picture is the path of its file, so this field is not a
-             label: for a picture that exists it is the Rename action (the file
-             moves and every line that shows the picture follows it), for a new one
-             it is where the picture is going to live. A rename never overwrites and
-             never creates a folder; a new picture goes into a folder that is
-             already one of ours. -->
-        @if (isLibrary() || isNew()) {
-          <div class="field col">
-            <span>{{ isNew() ? 'Where to put it (the path of the file)' : 'ID (the path of the file)' }}</span>
-            <div class="id-row">
-              <input
-                class="grow"
-                type="text"
-                spellcheck="false"
-                data-testid="picture-id-input"
-                [placeholder]="isNew() ? 'characters/alice/my-picture.png' : ''"
-                [value]="idField()"
-                (input)="setIdField($event)"
-              />
-              @if (isLibrary()) {
-                <button
-                  class="btn"
-                  data-testid="picture-rename"
-                  [disabled]="!idChanged()"
-                  (click)="rename()">Rename</button>
-              }
-            </div>
-          </div>
-          <div class="dialog-hint">
-            @if (isNew()) {
-              The folder must already be one of the app's picture folders — a character's, a
-              persona's, a chat's — and the name must be free. Pick a file for it below, or leave
-              the file away and let the prompt draw it.
-            } @else {
-              Renaming moves the file — the chat cards and the reference lists that name it follow
-              the new path. It never overwrites a picture and never creates a folder, so the new
-              name must be free and its folder must already exist.
-            }
-            @if (isLibrary()) {
-              <div class="used-by" data-testid="picture-used-by">
-                Used as a reference by {{ usedBy() }} other picture(s).
+            <!-- The reference set is the prompt's own: the prompt names these
+                 pictures by their slot (<image1> is the first chip below), so
+                 editing them is an edit of what the prompt means and it saves
+                 together with it.
+                 Removing one drops it from THIS picture's set only — the file and
+                 every other picture that names it are untouched. A picture of the
+                 data folder is picked from the same catalog the "from a file" kind
+                 shows; a file from disk is filed into this conversation's folder
+                 first (the app reuses a picture it already holds byte for byte)
+                 and only then joins the set, because a prompt can only name a
+                 picture that really has an id. -->
+            <div
+              class="field col"
+              title="The prompt names these pictures in this order (&lt;image1&gt; is the first of them, &lt;image2&gt; the second), so they are saved with it — a redraw keeps the same faces. Taking one out changes only this picture; a picture added from disk is saved into this chat's folder and reused when you already have exactly that one."
+            >
+              <span>Drawn from</span>
+              <div class="refs">
+                @for (id of refs(); track $index) {
+                  <span class="ref" [title]="id">
+                    <img class="ref-thumb" [src]="thumb(id)" [alt]="id" loading="lazy" />
+                    <span class="ref-name">{{ baseName(id) }}</span>
+                    <button
+                      class="ref-x"
+                      data-testid="picture-ref-remove"
+                      title="Take this picture out of the reference set (the file itself stays)"
+                      (click)="removeRef($index)"
+                    >
+                      ✕
+                    </button>
+                  </span>
+                } @empty {
+                  <span class="refs-none">Nothing — this prompt draws from no picture.</span>
+                }
               </div>
-              @if (!exists()) {
-                <div class="orphan">
-                  @if (prompt()) {
-                    Nothing is drawn at this path yet — the record of a picture waiting for its
-                    generator. "Draw it again" puts the file there.
-                  } @else {
-                    This file is gone: what is left is the record of the picture. Renaming moves
-                    the record — point it at a file that is already there and the record attaches
-                    to it, which is how a description comes back to a picture renamed outside the
-                    app. "Forget record" drops it for good.
+              <div class="ref-tools">
+                <select class="ref-add" data-testid="picture-ref-add" (change)="addRef($event)">
+                  <option value="" [selected]="true">Add a picture of the data folder…</option>
+                  @for (option of refOptions(); track option.id) {
+                    <option [value]="option.id">{{ option.id }}</option>
                   }
-                </div>
-              }
-            }
-          </div>
-        }
+                </select>
+                <label class="btn file-pick" title="A picture from your disk, added to this conversation">
+                  {{ refBusy() ? 'Adding…' : 'From disk…' }}
+                  <input
+                    type="file"
+                    hidden
+                    accept="image/*"
+                    data-testid="picture-ref-file"
+                    (change)="addRefFromFile($event)"
+                  />
+                </label>
+              </div>
+            </div>
+          }
 
-        @if (isNew()) {
-          <div class="row-actions">
-            <label class="btn file-pick" title="A file for the new picture (optional — the prompt can draw it instead)">
-              {{ pickedName() ? 'Another file…' : 'A file for it…' }}
-              <input type="file" hidden accept="image/*" data-testid="picture-file" (change)="onPickFile($event)" />
+          @if (isMessage() && kind() === 'file') {
+            <label
+              class="field"
+              [title]="
+                catalogLoading()
+                  ? 'Reading the pictures of the data folder…'
+                  : 'The relative path is the id the card will carry. A file picked from disk is saved into the folder of this conversation — a copy of a picture you already have is reused, not duplicated.'
+              "
+            >
+              <span>Picture</span>
+              <select class="grow" data-testid="picture-id" (change)="setChosen($event)">
+                <option value="" [selected]="chosenId() === ''">— a picture of the data folder —</option>
+                @for (id of idOptions(); track id) {
+                  <option [value]="id" [selected]="id === chosenId()">{{ id }}</option>
+                }
+              </select>
             </label>
-            @if (pickedName()) {
-              <button class="btn" (click)="clearPick()">Without a file</button>
-            }
-          </div>
-        }
+            <div class="row-actions">
+              <label class="btn file-pick" title="Pick a picture from your disk">
+                Pick a file…
+                <input type="file" hidden accept="image/*" data-testid="picture-file" (change)="onPickFile($event)" />
+              </label>
+              @if (pickedName()) {
+                <button class="btn" (click)="clearPick()">Use the chosen picture</button>
+              }
+            </div>
+          }
 
+          <!-- The ID of a picture is the path of its file, so this field is not a
+               label: for a picture that exists it is the Rename action (the file
+               moves and every line that shows the picture follows it), for a new one
+               it is where the picture is going to live. A rename never overwrites and
+               never creates a folder; a new picture goes into a folder that is
+               already one of ours. -->
+          @if (isLibrary() || isNew()) {
+            <div class="field col" [title]="idHint()">
+              <span>{{ isNew() ? 'Where to put it (the path of the file)' : 'ID (the path of the file)' }}</span>
+              <div class="id-row">
+                <input
+                  class="grow"
+                  type="text"
+                  spellcheck="false"
+                  data-testid="picture-id-input"
+                  [placeholder]="isNew() ? 'characters/alice/my-picture.png' : ''"
+                  [value]="idField()"
+                  (input)="setIdField($event)"
+                />
+                @if (isLibrary()) {
+                  <button
+                    class="btn"
+                    data-testid="picture-rename"
+                    [disabled]="!idChanged()"
+                    (click)="rename()">Rename</button>
+                }
+              </div>
+            </div>
+            <!-- What is left printed under the ID is what is TRUE of this picture
+                 right now — a file that is gone, and what is waiting for it. How a
+                 rename works is a rule about the app, and it lives in the field's
+                 tooltip; how many pictures name this one is a count, and it lives
+                 on the corner of the preview with the other counts. -->
+            @if (isLibrary() && !exists()) {
+              <div class="orphan">
+                @if (prompt()) {
+                  Nothing is drawn at this path yet — the record of a picture waiting for its
+                  generator. "Draw it again" puts the file there.
+                } @else {
+                  This file is gone: what is left is the record of the picture. Renaming moves
+                  the record — point it at a file that is already there and the record attaches
+                  to it, which is how a description comes back to a picture renamed outside the
+                  app. "Forget record" drops it for good.
+                }
+              </div>
+            }
+          }
+
+          @if (isNew()) {
+            <div class="row-actions">
+              <label class="btn file-pick" title="A file for the new picture (optional — the prompt can draw it instead)">
+                {{ pickedName() ? 'Another file…' : 'A file for it…' }}
+                <input type="file" hidden accept="image/*" data-testid="picture-file" (change)="onPickFile($event)" />
+              </label>
+              @if (pickedName()) {
+                <button class="btn" (click)="clearPick()">Without a file</button>
+              }
+            </div>
+          }
+        </div>
         <div class="dialog-actions">
           @if (canDraw()) {
             <button
@@ -794,11 +820,46 @@ export class PictureDialog implements OnInit {
       .finally(() => this.busy.set(null));
   }
 
+  // The row of THIS picture as the server last described it. Read from the
+  // catalog this dialog fetched itself rather than from `row()`: the browser's
+  // table is empty until the browser was opened, and this dialog is just as often
+  // opened by the ✎ of a chat line, where nobody ever opened it. `row()` stays
+  // the fallback — it is the fresher of the two when the browser IS open (it
+  // follows every refresh that store does), and after a rename it is the only one
+  // that knows the new path at all.
+  readonly pictureRow = computed<Picture | null>(() => {
+    const id = this.currentId();
+    if (!id) return null;
+    return this.catalog().find((p) => p.id === id) ?? this.row();
+  });
+
   // How many pictures name this one in their reference set — the server counts
-  // them on every read; the dialog only says the number, and it is what tells the
-  // user whether a rename has followers.
+  // them on every read; the dialog only says the number, on the corner of the
+  // preview, and it is what tells the user whether a rename has followers.
   usedBy(): number {
-    return this.row()?.referencedBy ?? 0;
+    return this.pictureRow()?.referencedBy ?? 0;
+  }
+
+  // How many chat LINES show this picture — the other half of "is it used at
+  // all": a picture the generator was never told to look at can still be the one
+  // the conversation keeps showing.
+  shownIn(): number {
+    return this.pictureRow()?.shownIn ?? 0;
+  }
+
+  // A count as a number and a short word: the corner of a picture is not a place
+  // for a sentence, and the hover hint says what the number counts.
+  countLabel(count: number, one: string, many: string): string {
+    return `${count} ${count === 1 ? one : many}`;
+  }
+
+  // What the ID field means here — a tooltip, not a paragraph under the field:
+  // it is a rule about how the app moves a file, and the dialog's room belongs to
+  // the picture and its words.
+  idHint(): string {
+    return this.isNew()
+      ? "The folder must already be one of the app's picture folders — a character's, a persona's, a chat's — and the name must be free. Pick a file for it below, or leave the file away and let the prompt draw it."
+      : 'Renaming moves the file — the chat cards and the reference lists that name it follow the new path. It never overwrites a picture and never creates a folder, so the new name must be free and its folder must already exist.';
   }
 
   idChanged(): boolean {

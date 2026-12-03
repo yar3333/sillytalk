@@ -826,6 +826,33 @@ describe("existingImageIds", () => {
   });
 });
 
+describe("imageUsageCounts — how many lines show each picture", () => {
+  // Two different byte strings: saveImage de-duplicates by content, so one and
+  // the same data URL would come back as one and the same picture.
+  const PNG_A = "data:image/png;base64,aGVsbG8=";
+  const PNG_B = "data:image/png;base64,d29ybGQ=";
+
+  it("counts a LINE, not a mention — a line naming a picture twice shows it once", () => {
+    const chat = chats.create(["a"], "me");
+    const a = chats.saveImage(chat.id, PNG_A, { nameHint: "first" });
+    const b = chats.saveImage(chat.id, PNG_B, { nameHint: "second" });
+    chats.addUserMessage(chat, "two pictures", [a, b]);
+    chats.addUserMessage(chat, "the first one again", [a, a]);
+
+    const counts = chats.imageUsageCounts();
+    expect(counts.get(a)).toBe(2);
+    expect(counts.get(b)).toBe(1);
+  });
+
+  it("says nothing about a picture that lies on disk in no line", () => {
+    const chat = chats.create(["a"], "me");
+    const id = chats.saveImage(chat.id, PNG_A, { nameHint: "never shown" });
+    expect(chats.imageUsageCounts().get(id)).toBeUndefined();
+    // read through another instance: the count comes from the stored rows
+    expect(makeChats().imageUsageCounts().get(id)).toBeUndefined();
+  });
+});
+
 describe("the picture data on read", () => {
   function chatWithCard(): { chatId: string; id: string; cardId: string } {
     const chat = chats.create(["a"], "me");

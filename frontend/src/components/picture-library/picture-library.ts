@@ -60,6 +60,12 @@ import { chatTitleOf } from '../../services/helpers';
           <section class="lib-group" data-testid="picture-group">
             <h3 class="group-head" [title]="group.key">
               <span class="group-title">{{ group.title }}</span>
+              <!-- The folder itself, right of the name it belongs to. Every id
+                 under this head starts with exactly this string, so the head says
+                 what that prefix means AND where on disk the group is — the name
+                 alone never tells you whether you are looking at a character's
+                 pictures or a chat that happens to be named like one. -->
+              <span class="group-key">{{ group.key }}</span>
               <span class="group-rule"></span>
               <span class="group-count">{{ group.pictures.length }}</span>
             </h3>
@@ -72,35 +78,44 @@ import { chatTitleOf } from '../../services/helpers';
                   [title]="p.id"
                   (click)="openPicture(p)"
                 >
-                  @if (p.exists) {
-                    <img class="tile-img" [src]="media(p.id)" [alt]="p.description || p.id" loading="lazy" />
-                  } @else {
-                    <span class="tile-img tile-gone">
-                      {{ p.prompt ? 'nothing drawn yet' : '✕ the file is gone' }}
-                    </span>
-                  }
-                  <span class="tile-meta">
-                    <span class="tile-name">{{ baseName(p.id) }}</span>
-                    <span class="tile-desc">{{ p.description || 'no description' }}</span>
-                    <span class="tile-badges">
-                      @if (p.referencedBy) {
-                        <span
-                          class="lib-refs"
-                          [title]="'Used as a reference by ' + p.referencedBy + ' other picture(s)'"
-                          >{{ p.referencedBy }} ref{{ p.referencedBy === 1 ? '' : 's' }}</span
-                        >
-                      }
-                      @if (copiesFor(p)) {
-                        <span class="lib-same" [title]="copiesTitle(p)">{{ copyLabel(copiesFor(p)) }}</span>
-                      }
-                      @if (p.prompt) {
-                        <span class="lib-draws" title="It has a prompt — the editor can draw it again"
-                          >drawn from a prompt</span
-                        >
-                      }
-                    </span>
-                    <span class="lib-id">{{ p.id }}</span>
+                  <span class="tile-shot">
+                    @if (p.exists) {
+                      <img class="tile-img" [src]="media(p.id)" [alt]="p.description || p.id" loading="lazy" />
+                    } @else {
+                      <span class="tile-img tile-gone">
+                        {{ p.prompt ? 'nothing drawn yet' : '✕ the file is gone' }}
+                      </span>
+                    }
+                    <!-- How much this picture is really used, written on its own
+                         corner: the picture is what the eye goes to, and a count
+                         under it is read only after the picture has already been
+                         judged. Three numbers, because they are three different
+                         questions — seen in a conversation, looked at by the
+                         generator as somebody else's reference, and whether the
+                         same bytes live at another path too. Only the ones that
+                         are non-zero are printed: a fresh picture has nothing to
+                         say here. The copies are here rather than under the tile
+                         because the tile's text is the id and nothing else. -->
+                    @if (p.shownIn || p.referencedBy || copiesFor(p)) {
+                      <span class="tile-use" [title]="useTitle(p)">
+                        @if (p.shownIn) {
+                          <span class="use-shown">{{ countLabel(p.shownIn, 'chat', 'chats') }}</span>
+                        }
+                        @if (p.referencedBy) {
+                          <span class="use-refs">{{ countLabel(p.referencedBy, 'ref', 'refs') }}</span>
+                        }
+                        @if (copiesFor(p)) {
+                          <span class="use-copies" [title]="copiesTitle(p)">{{ copyLabel(copiesFor(p)) }}</span>
+                        }
+                      </span>
+                    }
                   </span>
+                  <!-- The id and nothing else. The description and the prompt are
+                     what the picture's own dialog says — printed here they only
+                     compete with the picture for the eye and push the one fact a
+                     tile cannot be read without (where the file lives) off the
+                     bottom of the card. -->
+                  <span class="lib-id">{{ p.id }}</span>
                 </button>
               }
             </div>
@@ -222,10 +237,6 @@ export class PictureLibraryComponent {
     return this.api.mediaUrl(id);
   }
 
-  baseName(id: string): string {
-    return id.slice(id.lastIndexOf('/') + 1);
-  }
-
   copiesFor(p: Picture): number {
     return p.sameAs?.length ?? 0;
   }
@@ -236,6 +247,20 @@ export class PictureLibraryComponent {
 
   copyLabel(count: number): string {
     return count === 1 ? '1 copy' : count + ' copies';
+  }
+
+  // The two counts of the corner, as a number and a word. The words are short on
+  // purpose — they sit over the picture itself — and the hover hint below says
+  // what each of them really counts.
+  countLabel(count: number, one: string, many: string): string {
+    return `${count} ${count === 1 ? one : many}`;
+  }
+
+  useTitle(p: Picture): string {
+    const parts: string[] = [];
+    if (p.shownIn) parts.push(`shown in ${p.shownIn} chat line(s)`);
+    if (p.referencedBy) parts.push(`used as a reference by ${p.referencedBy} other picture(s)`);
+    return parts.join(', ');
   }
 
   setFilter(e: Event): void {

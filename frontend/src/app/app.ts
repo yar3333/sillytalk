@@ -190,10 +190,12 @@ import { PictureLibraryStore } from '../services/picture-library-store';
       <!-- The picture editor: opened by the ✎ of a picture of a line, by a tile
            of the picture browser, or by its "+ Add picture". Declared AFTER the
            browser on purpose — a tile opens it OVER the grid, so the DOM order is
-           what puts it on top. -->
+           what puts it on top. Its own window class carries two layouts: a narrow
+           stack, and on a landscape monitor a wide window whose body puts the
+           picture on the left and its fields on the right (see .modal-picture). -->
       @if (imageStore.pictureEdit()) {
         <div class="modal-backdrop">
-          <div class="modal modal-md">
+          <div class="modal modal-picture">
             <div class="modal-head">
               <span>Picture</span>
               <button class="icon-btn" (click)="imageStore.closePictureEdit()" title="Close">✕</button>

@@ -29,6 +29,15 @@ export type PictureEntry = ImageMeta & {
   // a fact about another row, and a stored counter would be a second copy of
   // it that could disagree.
   referencedBy?: number;
+  // How many LINES of any chat show this picture — a card of a conversation, a
+  // character's own line, the neutral card of the 🖼 / 📷 buttons: every place the
+  // picture is really seen. Also computed on every read (one pass over the
+  // messages table for the whole browse, see ChatsService.imageUsageCounts): a
+  // line showing a picture IS the fact, and a stored counter would be a copy of
+  // it that could disagree. This is the number that says whether a picture is
+  // used at all — `referencedBy` only says whether the generator was told to look
+  // at it.
+  shownIn?: number;
   // The OTHER pictures whose bytes are this picture's: the same extension, the
   // same size and the same sha256, at another path. Also computed on every read
   // — two byte-identical files are two pictures (a cloned chat owns its copy, and
@@ -72,6 +81,7 @@ export class PictureLibraryService {
     const all = this.meta.list();
     const rows = new Map(all.map((row) => [row.id, row]));
     const counts = PictureLibraryService.refCounts(rows.values());
+    const shown = this.chats.imageUsageCounts();
     const same = PictureLibraryService.sameContent(all, new Set(diskIds));
     const entries: PictureEntry[] = [];
     for (const id of diskIds) {
@@ -83,6 +93,7 @@ export class PictureLibraryService {
         exists: true,
         modifiedAt: PictureLibraryService.mtimeOf(id),
         referencedBy: counts.get(id) ?? 0,
+        shownIn: shown.get(id) ?? 0,
         ...PictureLibraryService.sameOf(same, id),
       });
     }
@@ -91,6 +102,7 @@ export class PictureLibraryService {
         ...row,
         exists: false,
         referencedBy: counts.get(row.id) ?? 0,
+        shownIn: shown.get(row.id) ?? 0,
         ...PictureLibraryService.sameOf(same, row.id),
       });
     }
@@ -116,6 +128,7 @@ export class PictureLibraryService {
       exists,
       modifiedAt: PictureLibraryService.mtimeOf(id),
       referencedBy,
+      shownIn: this.chats.imageUsageCounts().get(id) ?? 0,
       ...PictureLibraryService.sameOf(same, id),
     };
   }
