@@ -376,47 +376,62 @@ export class PictureLibraryService {
     return this.get(newId);
   }
 
-  // Drops the record of a picture whose file is gone — so an orphan row (what is
-  // left of a picture the user removed outside the app, or one whose file he
-  // removed with `deleteFile` here) does not have to live forever. A picture
-  // whose file is still there is NOT cleared from here: losing a caption because
-  // the wrong row was clicked is worse than a stray row, and removing the picture
-  // itself is the other button's job (`deleteFile`).
+  // Deletes a picture: the FILE and its RECORD go together, and every line of
+  // every chat that shows it loses that picture. This is the one removal the
+  // editor offers — the user does not first throw the pixels away and then the
+  // words, because a picture whose file is gone but whose record lingers as an
+  // orphan is not a state anybody asks for; it was two buttons doing what one
+  // should.
   //
-  // Returns whether there was a record to drop.
-  forget(id: string): boolean {
-    if (!this.meta.get(id)) return false;
-    if (PictureLibraryService.fileOf(id)) {
-      throw new Error("The file is still there — delete it in its folder, or rename the picture");
-    }
-    this.meta.remove(id);
-    return true;
-  }
-
-  // Removes the FILE of a picture and keeps its record — the other half of what
-  // the browser can delete. `forget` clears the memory of a picture whose file
-  // the user already removed; this removes the file of a picture whose memory the
-  // user wants to keep: the description, the prompt and the reference set stay in
-  // the table, and the row becomes an orphan the browser shows dimmed, so the
-  // words can be attached to another file later (Rename onto a picture that is
-  // already there) or cleared with `forget`.
+  // So both halves are removed whichever of them is actually there: a picture
+  // with a file and a row loses both, a record whose file the user already
+  // deleted outside the app loses the record (that is what clears an orphan), and
+  // a file the table never heard of loses the file. A picture that is neither is
+  // simply not here.
   //
-  // The file facts stay in the row on purpose. They are how a record finds its
-  // file again, and a picture the user deleted from one folder is the same bytes
-  // in another — the sync that follows a hand-renamed file follows these too.
+  // The reference lists of OTHER pictures keep naming it: a reference whose file
+  // is gone is dropped when the job is assembled and its `<imageN>` tag becomes
+  // what that picture showed, so a deletion costs a reference without rewriting
+  // somebody else's prompt.
   //
   // A picture whose draw is still running waits: the job writes to exactly this
   // path and would leave a file behind the user just removed.
   //
-  // Returns whether there was a file to remove.
-  deleteFile(id: string): boolean {
+  // Returns whether there was a file or a record to remove.
+  remove(id: string): boolean {
     const file = PictureLibraryService.fileOf(id);
-    if (!file) return false;
+    const row = this.meta.get(id);
+    if (!file && !row) return false;
     if (this.chats.hasPendingImage(id)) {
       throw new Error("This picture is still being generated — wait for it or cancel it first");
     }
-    fs.rmSync(file);
+    if (file) fs.rmSync(file);
+    if (row) this.meta.remove(id);
+    this.chats.dropImageId(id);
     return true;
+  }
+
+  // Puts another file under an existing picture: the bytes the dialog picked are
+  // written AT the picture's own id, so the cards that show it, the reference
+  // lists that name it and the row that describes it all keep pointing at the
+  // picture — only what it looks like changes. The row's words stay (this is the
+  // "From a file" switch of the same dialog: the caption the user wrote is about
+  // this picture, not about the file that happened to be under it), and the facts
+  // of the file are re-read so the sync and the de-dup know the new bytes.
+  //
+  // A record whose file is gone is the ordinary case here too — this is how an
+  // orphan takes a picture. A picture whose draw is still running waits.
+  replaceFile(id: string, dataUrl: string): PictureEntry {
+    const target = PictureLibraryService.newFileOf(id);
+    if (!target) throw new Error(`"${id}" is not a picture path of the data folder`);
+    if (!this.meta.get(id) && !fs.existsSync(target)) throw new Error(`Unknown picture "${id}"`);
+    if (this.chats.hasPendingImage(id)) {
+      throw new Error("This picture is still being generated — wait for it or cancel it first");
+    }
+    const image = DataUrl.image(dataUrl);
+    fs.writeFileSync(target, image.buffer);
+    this.meta.set(id, FileFacts.of(target) ?? {});
+    return this.get(id)!;
   }
 
   // ---- the disk sync ----

@@ -683,72 +683,56 @@ describe("renaming a record whose file is gone", () => {
   });
 });
 
-describe("forgetting a record whose file is gone", () => {
-  it("drops the record of a lost picture and refuses one that is still on disk", () => {
+describe("deleting a picture", () => {
+  it("takes the file and the record together", () => {
     const chat = chats.create(["a"], "me");
-    const live = chats.saveImage(chat.id, PNG(), { nameHint: "a boat" });
-    meta.set(live, { description: "a boat" });
-    const lost = renamedIn(live, "gone-1a2b3c.png");
-    meta.set(lost, { description: "a picture of the old days" });
+    const id = chats.saveImage(chat.id, PNG(), { nameHint: "a boat" });
+    meta.set(id, { description: "a boat at anchor", prompt: "a boat at anchor, dusk" });
 
-    expect(library.forget(lost)).toBe(true);
-    expect(meta.get(lost)).toBeNull();
-    // nothing left to drop
-    expect(library.forget(lost)).toBe(false);
-
-    // the app does not delete pictures: a record whose file is there stays
-    expect(() => library.forget(live)).toThrow(/still there/);
-    expect(meta.get(live)?.description).toBe("a boat");
+    expect(library.remove(id)).toBe(true);
+    expect(fs.existsSync(fileOf(id))).toBe(false);
+    expect(meta.get(id)).toBeNull();
+    // nothing left to remove
+    expect(library.remove(id)).toBe(false);
   });
 
-  it("removes the lost picture from the catalog it was listed in", () => {
+  it("takes the picture out of the line that shows it, and the line with it when it said nothing else", () => {
+    const chat = chats.create(["a"], "me");
+    const card = chats.saveImage(chat.id, PNG(), { nameHint: "a boat" });
+    const note = chats.saveImage(chat.id, PNG(), { nameHint: "a harbour" });
+    // the neutral card of the 🖼 button: nothing but its picture
+    const pictureOnly = chats.addImageMessage(chats.get(chat.id)!, card, { description: "a boat" });
+    // somebody's line that happens to show a picture: the words are the line's own
+    const withWords = chats.addUserMessage(chats.get(chat.id)!, "look at this", [note]);
+
+    library.remove(card);
+
+    let fresh = chats.get(chat.id)!;
+    // a line whose whole content was this picture says nothing without it
+    expect(fresh.messages.some((m) => m.id === pictureOnly.id)).toBe(false);
+    // the other line keeps its words and loses only the picture
+    const kept = fresh.messages.find((m) => m.id === withWords.id);
+    expect(kept?.text).toBe("look at this");
+    expect(kept?.images).toEqual([note]);
+
+    library.remove(note);
+    fresh = chats.get(chat.id)!;
+    expect(fresh.messages.find((m) => m.id === withWords.id)?.images).toEqual([]);
+  });
+
+  it("clears the record of a picture whose file was already removed outside the app", () => {
     const chat = chats.create(["a"], "me");
     const live = chats.saveImage(chat.id, PNG(), { nameHint: "a boat" });
     const lost = renamedIn(live, "gone-1a2b3c.png");
     meta.set(lost, { description: "a picture of the old days" });
     expect(library.browse().some((p) => p.id === lost)).toBe(true);
 
-    library.forget(lost);
-
+    // the orphan row is the ordinary case of the same button: whichever half is
+    // really there is the half that goes
+    expect(library.remove(lost)).toBe(true);
     expect(library.browse().some((p) => p.id === lost)).toBe(false);
     expect(library.get(lost)).toBeNull();
-  });
-});
-
-describe("deleting the file of a picture and keeping its record", () => {
-  it("removes the bytes, keeps the words", () => {
-    const chat = chats.create(["a"], "me");
-    const id = chats.saveImage(chat.id, PNG(), { nameHint: "a boat" });
-    meta.set(id, { description: "a boat at anchor", prompt: "a boat at anchor, dusk", refs: [] });
-
-    expect(library.deleteFile(id)).toBe(true);
-    expect(fs.existsSync(fileOf(id))).toBe(false);
-    // the row is what the user wanted to keep: the caption, the prompt and the
-    // facts of the file that used to be there
-    expect(meta.get(id)).toMatchObject({
-      description: "a boat at anchor",
-      prompt: "a boat at anchor, dusk",
-      fileHash: expect.stringMatching(/^[0-9a-f]{64}$/),
-    });
-    // nothing left to remove
-    expect(library.deleteFile(id)).toBe(false);
-  });
-
-  it("leaves the picture as an orphan the browser still lists, and that forget can clear", () => {
-    const chat = chats.create(["a"], "me");
-    const id = chats.saveImage(chat.id, PNG(), { nameHint: "a boat" });
-    meta.set(id, { description: "a boat at anchor" });
-
-    library.deleteFile(id);
-
-    const row = library.browse().find((p) => p.id === id);
-    expect(row).toBeDefined();
-    expect(row?.exists).toBe(false);
-    expect(row?.description).toBe("a boat at anchor");
-    // the two buttons are the two halves of one removal: now that the file is
-    // gone, the record can be dropped too
-    expect(library.forget(id)).toBe(true);
-    expect(library.browse().some((p) => p.id === id)).toBe(false);
+    expect(meta.get(live)?.description).toBeUndefined();
   });
 
   it("waits for a picture that is still being drawn", () => {
@@ -759,12 +743,64 @@ describe("deleting the file of a picture and keeping its record", () => {
     // over exactly this path
     chats.setMessageImageStatus(chat.id, message.id, id, "pending");
 
-    expect(() => library.deleteFile(id)).toThrow(/still being generated/);
+    expect(() => library.remove(id)).toThrow(/still being generated/);
     expect(fs.existsSync(fileOf(id))).toBe(true);
+    expect(meta.get(id)).not.toBeNull();
   });
 
   it("refuses an id that is not a picture of the data folders", () => {
-    expect(library.deleteFile("chats/nope/nothing-here.png")).toBe(false);
+    expect(library.remove("chats/nope/nothing-here.png")).toBe(false);
+  });
+});
+
+describe("handing a picture another file", () => {
+  it("writes the new bytes at the same id and keeps the words of the picture", () => {
+    const chat = chats.create(["a"], "me");
+    const id = chats.saveImage(chat.id, PNG(), { nameHint: "a boat" });
+    meta.set(id, { description: "a boat at anchor", prompt: "a boat at anchor, dusk" });
+    const before = meta.get(id)?.fileHash;
+    const other = PNG();
+
+    const picture = library.replaceFile(id, other);
+
+    expect(picture).toMatchObject({ id, exists: true });
+    expect(fs.readFileSync(fileOf(id)).toString()).toBe(Buffer.from(other.split(",")[1], "base64").toString());
+    // the caption and the prompt are about THIS picture, not about the file that
+    // happened to be under it — and the facts of the file followed the bytes
+    expect(meta.get(id)).toMatchObject({
+      description: "a boat at anchor",
+      prompt: "a boat at anchor, dusk",
+    });
+    expect(meta.get(id)?.fileHash).not.toBe(before);
+    // the line that shows the picture needed nothing: the id did not move
+    const message = chats.addImageMessage(chats.get(chat.id)!, id, { description: "a boat" });
+    expect(chats.get(chat.id)!.messages.find((m) => m.id === message.id)?.images).toEqual([id]);
+  });
+
+  it("gives an orphan record a picture", () => {
+    const chat = chats.create(["a"], "me");
+    const live = chats.saveImage(chat.id, PNG(), { nameHint: "a boat" });
+    const lost = renamedIn(live, "gone-1a2b3c.png");
+    meta.set(lost, { description: "a picture of the old days" });
+    expect(library.get(lost)?.exists).toBe(false);
+
+    expect(library.replaceFile(lost, PNG())).toMatchObject({ id: lost, exists: true });
+    expect(fs.existsSync(fileOf(lost))).toBe(true);
+    expect(meta.get(lost)?.description).toBe("a picture of the old days");
+  });
+
+  it("waits for a picture that is still being drawn", () => {
+    const chat = chats.create(["a"], "me");
+    const id = chats.saveImage(chat.id, PNG(), { nameHint: "a boat" });
+    const message = chats.addImageMessage(chats.get(chat.id)!, id, { description: "a boat" });
+    chats.setMessageImageStatus(chat.id, message.id, id, "pending");
+
+    expect(() => library.replaceFile(id, PNG())).toThrow(/still being generated/);
+  });
+
+  it("refuses a picture that is nowhere and a path that is not one of ours", () => {
+    expect(() => library.replaceFile("chats/nope/nothing-here.png", PNG())).toThrow(/Unknown picture/);
+    expect(() => library.replaceFile("config.json", PNG())).toThrow(/not a picture path/);
   });
 });
 

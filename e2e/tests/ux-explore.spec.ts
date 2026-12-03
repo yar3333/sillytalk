@@ -55,18 +55,14 @@ async function clearChats(): Promise<void> {
   await Promise.all(chats.map((c) => api(`/chats/${c.id}`, 'DELETE')));
 }
 
-// Both halves of a removal, refusals ignored: a test that wants a path to be EMPTY
-// does not care whether it found a file, a record, both or neither. It matters
-// because every picture the mock generator draws has exactly these bytes, so a
-// stranded record of an earlier run at a path a later test moves a picture TO is
-// taken for that picture by the disk sync — and the row that should have followed
-// the file stays where it was.
+// The one removal, refusals ignored: a test that wants a path to be EMPTY does not
+// care whether it found a file, a record, both or neither. It matters because every
+// picture the mock generator draws has exactly these bytes, so a stranded record of
+// an earlier run at a path a later test moves a picture TO is taken for that picture
+// by the disk sync — and the row that should have followed the file stays where it
+// was. Deleting the picture takes both halves at once, which is what keeps the
+// shared data folder free of such records.
 async function dropPicture(id: string): Promise<void> {
-  await fetch(`${API}/pictures/delete-file`, {
-    method: 'POST',
-    headers: JSON_HEADERS,
-    body: JSON.stringify({ id }),
-  });
   await fetch(`${API}/pictures`, {
     method: 'DELETE',
     headers: JSON_HEADERS,
@@ -760,21 +756,37 @@ test('UX 10b: the picture editor — the prompt, the description, the file kind'
   await expect(savedPic).toHaveAttribute('alt', /described by the mock model/);
   await page.screenshot({ path: `${SHOTS}/ux-10b-saved.png` });
 
-  // "From a file": pick the character picture of the data folder — the picture
-  // of the line points at it and stops claiming a generation (no prompt, no
-  // redraw). The words of the line and its OTHER pictures are not touched: the
-  // editor edited the one picture it was opened for.
+  // "From a file": hand the picture a file of the disk — the picture of the line
+  // points at it and stops claiming a generation (no prompt, no redraw). There is
+  // no pick of the pictures the folder already holds: a reference or a replacement
+  // is a file, and the disk is where the user's files are. The words of the line
+  // and its OTHER pictures are not touched: the editor edited the one picture it
+  // was opened for.
   await line.hover();
   await line.locator('[data-testid=picture-edit]').click();
   await page.getByTestId('picture-kind-file').check();
   await expect(page.getByTestId('picture-prompt')).toHaveCount(0);
-  await page.getByTestId('picture-id').selectOption('characters/alice/photo1.png');
+  await expect(page.getByTestId('picture-id')).toHaveCount(0);
+  // "From the chat" is gone with the prompt: it answers what the NEXT picture of
+  // the conversation should show, and a picture that is "just a file" is never
+  // drawn, so the sentence would fill the caption with words that lead nowhere.
+  await expect(page.getByTestId('picture-description-from-chat')).toHaveCount(0);
+  const beforeFile = await line
+    .locator('[data-testid=line-picture] img')
+    .getAttribute('src');
+  const picked = path.join(ASSETS, 'ux-10b-file.png');
+  fs.writeFileSync(picked, makePng(180, 180, 30, 200, 90));
+  await page.locator('[data-testid=picture-file]').setInputFiles(picked);
   await page.getByTestId('picture-save').click();
   await expect(dialog).toBeHidden();
-  await expect(line.locator('[data-testid=line-picture] img')).toHaveAttribute(
-    'src',
-    /photo1\.png/,
-  );
+  // the bytes were filed where this line keeps its pictures — the persona's folder,
+  // because the person who shows a picture owns it — and took its place in the line
+  // (a NEW id there, not the planned picture's: the app did not draw these bytes).
+  const afterFile = await line
+    .locator('[data-testid=line-picture] img')
+    .getAttribute('src');
+  expect(afterFile).toMatch(/path=users%2Fcarol%2F[^/]+\.png/);
+  expect(afterFile).not.toBe(beforeFile);
   // The picture stopped claiming a generation, so its hover hint lost the prompt.
   await expect(line.locator('[data-testid=line-picture] img')).toHaveAttribute(
     'title',
@@ -1035,7 +1047,7 @@ test('UX 16: a picture opens the lightbox; its reference set is its own', async 
   await expect(dialog).toBeVisible();
   await expect(dialog.locator('.refs .ref-thumb')).toHaveCount(1);
   await page.screenshot({ path: `${SHOTS}/ux-16-ref-chip.png` });
-  await page.getByTestId('picture-cancel').click();
+  await page.getByTestId('picture-close').click();
   await expect(dialog).toBeHidden();
 });
 
@@ -1174,13 +1186,13 @@ test('UX 19: the vision model of the app (the 👁 chip)', async ({ page }) => {
 
 // The picture browser is a GRID now: every picture of the data folder as a tile,
 // the tiles grouped by the folder that owns them, and a click on a tile opens the
-// SAME editor the ✎ of a chat line opens — one dialog for one picture, whichever
-// way it was reached. So this test follows a picture through the grid: the caption
-// written there is the caption the chat card shows, a rename moves the file and the
-// card follows it, the reference count is the server's number, and the two halves of
-// a removal are the dialog's own buttons. "+ Add picture" and "Draw it again" cover
-// what the browser could not do before: a record with nothing but words behind it,
-// and the generator that puts the file at the path the user wrote.
+// SAME editor the ✎ of a chat line opens — one dialog with the same fields for one
+// picture, whichever way it was reached. So this test follows a picture through the
+// grid: the caption written there is the caption the chat card shows, a rename moves
+// the file and the card follows it, the reference count is the server's number, and
+// one Delete takes the file and the record together. "+ Add picture" and
+// "Regenerate" cover what the browser could not do before: a record with nothing but
+// words behind it, and the generator that puts the file at the path the user wrote.
 test('UX 20: the picture grid edits a picture through the one dialog', async ({ page }) => {
   await setDelay(100);
   await openApp(page);
@@ -1284,7 +1296,7 @@ test('UX 20: the picture grid edits a picture through the one dialog', async ({ 
 
   // Re-read the browser: the tile of the referenced picture carries the server's
   // count, the one used by nobody carries no badge.
-  await page.getByTestId('picture-cancel').click();
+  await page.getByTestId('picture-close').click();
   await expect(page.getByTestId('picture-dialog')).toBeHidden();
   await page.getByTestId('picture-library-close').click();
   await page.getByTestId('menu').click();
@@ -1328,41 +1340,34 @@ test('UX 20: the picture grid edits a picture through the one dialog', async ({ 
   // There is no Discard button any more: the field belongs to the dialog of ONE
   // picture, so closing it and opening another picture is how a refused name is
   // dropped — nothing else can be lost, because nothing else shares the form.
-  await page.getByTestId('picture-cancel').click();
+  await page.getByTestId('picture-close').click();
   await tileOf(secondId).click();
 
-  // Deleting the FILE of a picture: the bytes go, the record stays. The words of a
-  // picture can be worth more than its pixels, so this is the half-delete the
-  // dialog offers — and it is armed by a first click, like everything here that
-  // cannot be undone.
-  await page.getByTestId('picture-delete-file').click();
-  await expect(page.getByTestId('picture-delete-file')).toHaveClass(/armed/);
+  // Deleting a picture: its file and its record go together, armed by a first
+  // click like everything here that cannot be undone. There is no second button
+  // left to press afterwards, and the line that showed the picture loses it.
+  await page.getByTestId('picture-delete').click();
+  await expect(page.getByTestId('picture-delete')).toHaveClass(/armed/);
   const beforeDelete = (await api('/pictures')) as { pictures: Array<{ id: string }> };
   expect(beforeDelete.pictures.some((p) => p.id === secondId)).toBe(true);
-  await page.getByTestId('picture-delete-file').click();
+  await page.getByTestId('picture-delete').click();
   await expect(async () => {
-    const after = (await api('/pictures')) as { pictures: Array<{ id: string; exists: boolean }> };
-    expect(after.pictures.find((p) => p.id === secondId)?.exists).toBe(false);
+    const after = (await api('/pictures')) as { pictures: Array<{ id: string }> };
+    expect(after.pictures.some((p) => p.id === secondId)).toBe(false);
     // and the media route has nothing to hand out for that id any more
     const media = await fetch(`${API}/media?path=${encodeURIComponent(secondId)}`);
     expect(media.ok).toBe(false);
   }).toPass({ timeout: 10000 });
-  // the grid says so: the tile is the dimmed orphan, still openable
-  await page.getByTestId('picture-cancel').click();
-  await expect(tileOf(secondId)).toHaveClass(/gone/);
-  await page.screenshot({ path: `${SHOTS}/ux-20e-file-deleted-record-kept.png` });
-
-  // The other half of the same removal, in the same dialog: the orphan's record
-  // goes too, and the dialog closes with the picture it no longer has.
-  await tileOf(secondId).click();
-  await page.getByTestId('picture-forget').click();
-  await expect(page.getByTestId('picture-forget')).toHaveClass(/armed/);
-  await page.getByTestId('picture-forget').click();
-  await expect(async () => {
-    const after = (await api('/pictures')) as { pictures: Array<{ id: string }> };
-    expect(after.pictures.some((p) => p.id === secondId)).toBe(false);
-  }).toPass({ timeout: 10000 });
+  // the dialog has nothing left to edit and closed itself; the tile is gone too
   await expect(page.getByTestId('picture-dialog')).toBeHidden();
+  await expect(tileOf(secondId)).toHaveCount(0);
+  await expect(async () => {
+    const reloaded = (await api(`/chats/${chatId}`)) as {
+      messages: Array<{ images?: string[] }>;
+    };
+    expect(reloaded.messages.some((m) => (m.images ?? []).includes(secondId))).toBe(false);
+  }).toPass({ timeout: 10000 });
+  await page.screenshot({ path: `${SHOTS}/ux-20e-picture-deleted.png` });
 
   // "+ Add picture": a record the user makes himself. It may arrive with nothing
   // but words — a picture he means to draw — and the dialog goes on editing what
@@ -1387,7 +1392,7 @@ test('UX 20: the picture grid edits a picture through the one dialog', async ({ 
   await expect(page.getByTestId('picture-rename')).toBeVisible();
   await expect(page.getByTestId('picture-regenerate')).toBeVisible();
 
-  // "Draw it again" runs the generator on the record: the file appears at the path
+  // "Regenerate" runs the generator on the record: the file appears at the path
   // the user wrote, which is the whole point of a record that came before its
   // pixels.
   await page.getByTestId('picture-regenerate').click();
@@ -1395,13 +1400,19 @@ test('UX 20: the picture grid edits a picture through the one dialog', async ({ 
     const list = (await api('/pictures')) as { pictures: Array<{ id: string; exists: boolean }> };
     expect(list.pictures.find((p) => p.id === createdId)?.exists).toBe(true);
   }).toPass({ timeout: 30000 });
+  // And the DIALOG shows them: the row it reads is the one the run answered with,
+  // so the preview stops saying the file is missing. The screenshot below is the
+  // record of that moment, so it waits for the picture, not only for the table.
+  await expect(
+    page.locator('[data-testid=picture-dialog] .preview img'),
+  ).toBeVisible({ timeout: 10000 });
   await page.screenshot({ path: `${SHOTS}/ux-20f-created-and-drawn.png` });
 
   // Leave the shared test data as it was found. A record of bytes that are nowhere
   // any more would be taken for the next test's picture by the sync — every picture
-  // this suite draws has exactly these bytes — so both halves go here.
-  await page.getByTestId('picture-cancel').click();
-  await api('/pictures/delete-file', 'POST', { id: createdId });
+  // this suite draws has exactly these bytes — and the one removal takes both the
+  // file and the record, which is what keeps the folder clean.
+  await page.getByTestId('picture-close').click();
   await api('/pictures', 'DELETE', { id: createdId });
 });
 
@@ -1435,13 +1446,12 @@ test('UX 20e: a picture renamed or dropped outside the app is followed by the ta
   const moved = path.join(path.dirname(file), 'moved-by-hand.png');
   const movedId = `${id.slice(0, id.lastIndexOf('/') + 1)}moved-by-hand.png`;
 
-  // Clear the destination BEFORE the move. This test is not self-cleaning: it ends
-  // with a record at this id and its file (the DELETE at the bottom is refused on
-  // purpose), and the next run's setup deletes the persona — her folder with her —
-  // but not that row. A stranded record of EXACTLY these bytes at the destination
+  // Clear the destination BEFORE the move. The DELETE at the bottom does clean it
+  // up (one Delete takes the file and the record together), but a run that failed
+  // halfway can leave a record of EXACTLY these bytes at the destination, and that
   // tells the sync the file is already accounted for ("the record there remembers
   // these bytes"), so the row of THIS run would never follow it. An empty
-  // destination is the state the previous run should have left.
+  // destination is the state this test needs and leaves.
   await dropPicture(movedId);
   await api('/pictures');
 
@@ -1475,8 +1485,8 @@ test('UX 20e: a picture renamed or dropped outside the app is followed by the ta
   expect(entry!.fileSize).toBeGreaterThan(0);
   expect(entry!.fileHash).toMatch(/^[0-9a-f]{64}$/);
 
-  // The record of a picture whose file is gone can be cleared; a picture that is
-  // still on disk is refused, because the app never deletes a picture file.
+  // The record of a picture whose file is gone is cleared by the same one Delete
+  // that takes a picture that still has one — there is no second half any more.
   fs.rmSync(dropped);
   const orphaned = (await api('/pictures')) as { pictures: Array<{ id: string; exists: boolean }> };
   expect(orphaned.pictures.some((p) => p.id === 'characters/bob/by-hand.png' && !p.exists)).toBe(true);
@@ -1484,12 +1494,23 @@ test('UX 20e: a picture renamed or dropped outside the app is followed by the ta
   const cleared = (await api('/pictures')) as { pictures: Array<{ id: string }> };
   expect(cleared.pictures.some((p) => p.id === 'characters/bob/by-hand.png')).toBe(false);
 
-  const refused = await fetch(`${API}/pictures`, {
+  // And a picture that DOES have a file is deleted in one click too: the file goes,
+  // the record goes, and every chat line that showed the picture stops naming it —
+  // a card pointing at a file that no longer exists is a placeholder that can never
+  // load, so leaving it behind would be the bug, not the safety.
+  const deleted = await fetch(`${API}/pictures`, {
     method: 'DELETE',
     headers: JSON_HEADERS,
     body: JSON.stringify({ id: movedId }),
   });
-  expect(refused.status).toBe(400);
+  expect(deleted.status).toBe(200);
+  expect(fs.existsSync(moved)).toBe(false);
+  const gone = (await api('/pictures')) as { pictures: Array<{ id: string }> };
+  expect(gone.pictures.some((p) => p.id === movedId)).toBe(false);
+  const chatFinal = (await api(`/chats/${chatId}`)) as {
+    messages: Array<{ images?: string[] }>;
+  };
+  expect(chatFinal.messages.flatMap((m) => m.images ?? [])).not.toContain(movedId);
 });
 
 // A character shares a picture the way it says anything else: at the END OF ITS
@@ -1608,9 +1629,10 @@ test('UX 21: a character shares a picture of its own — by id and by request', 
 });
 
 // The reference set belongs to the prompt, but the planner is not the only one
-// allowed to write it: the picture's own dialog takes a picture out of the set,
-// puts one of the data folder in, and files a file of the disk so a prompt can
-// name it. What the redraw then sends is that set, not the model's guess.
+// allowed to write it: the picture's own dialog takes a picture out of the set and
+// files a file of the disk so a prompt can name it — the disk being the only way
+// in, since a reference is a file the user chooses rather than an entry of a list.
+// What the redraw then sends is that set, not the model's guess.
 test('UX 22: the reference set of a picture is edited in its own dialog', async ({ page }) => {
   await setDelay(150);
   await openApp(page);
@@ -1645,22 +1667,21 @@ test('UX 22: the reference set of a picture is edited in its own dialog', async 
   await expect(dialog.locator('.refs .ref')).toHaveCount(0);
   await expect(dialog.locator('.refs-none')).toBeVisible();
 
-  // A picture the app already owns goes in, picked from the same catalog the
-  // "from a file" kind shows.
-  await dialog.getByTestId('picture-ref-add').selectOption('characters/alice/photo1.png');
-  await expect(dialog.locator('.refs .ref')).toHaveCount(1);
+  // There is no pick of the pictures the folder already holds — a reference is a
+  // file the user chooses, and the disk is where his files are.
+  await expect(dialog.getByTestId('picture-ref-add')).toHaveCount(0);
 
-  // And a file of the disk: it becomes a picture of this conversation first (a
+  // A file of the disk: it becomes a picture of this conversation first (a
   // prompt can only name a picture that has an id), then joins the set.
   const file = path.join(ASSETS, 'ux-22-reference.png');
   fs.writeFileSync(file, makePng(200, 200, 210, 40, 40));
   await dialog.locator('[data-testid=picture-ref-file]').setInputFiles(file);
-  await expect(dialog.locator('.refs .ref')).toHaveCount(2);
+  await expect(dialog.locator('.refs .ref')).toHaveCount(1);
   await page.screenshot({ path: `${SHOTS}/ux-22-reference-set.png` });
   await dialog.getByTestId('picture-save').click();
   await expect(dialog).toBeHidden();
 
-  // What the row holds now, in the order the prompt counts the pictures.
+  // What the row holds now.
   const src = await line.locator('[data-testid=line-picture] img').getAttribute('src');
   const editedId = decodeURIComponent(new URL(src ?? '', 'http://x').searchParams.get('path') ?? '');
   expect(editedId).not.toBe('');
@@ -1670,7 +1691,7 @@ test('UX 22: the reference set of a picture is edited in its own dialog', async 
   const rows = listing.pictures;
   const row = rows.find((p) => p.id === editedId);
   const added = (row?.refs ?? []).find((r) => r.startsWith('chats/')) ?? '';
-  expect(row?.refs ?? []).toEqual(['characters/alice/photo1.png', added]);
+  expect(row?.refs ?? []).toEqual([added]);
   expect(added).toMatch(/^chats\/[^/]+\/ux-22-reference-png-[0-9a-f]{6}\.png$/);
   // The imported bytes really became a picture of the data folder, not a temp
   // file the dialog forgot about.
@@ -1684,7 +1705,7 @@ test('UX 22: the reference set of a picture is edited in its own dialog', async 
   await expect(line.locator('[data-testid=img-pending]')).toBeVisible({ timeout: 15000 });
   await expect(line.locator('[data-testid=line-picture] img')).toBeVisible({ timeout: 30000 });
   const sent = (comfy?.uploads() ?? []).slice(uploadsBefore);
-  expect(sent).toHaveLength(2);
+  expect(sent).toHaveLength(1);
   expect(sent.some((name) => /^ux-22-reference-png-[0-9a-f]{6}\.png$/.test(name))).toBe(true);
 });
 

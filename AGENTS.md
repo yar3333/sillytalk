@@ -186,14 +186,22 @@ backend/               Express API; also serves the built frontend
                        the picture and the stored
                        reference lists follow through
                        ChatsService.repointImageId; the refusal is an error the
-                       banner shows; forget() = drops the record of a picture
-                       whose file is gone (an existing file is refused — losing a
-                       caption by a wrong click is worse than a stray row) and
-                       deleteFile() = the other half of a removal: the FILE goes
-                       and the record stays, so the words of a picture outlive
-                       its pixels (the row becomes the orphan the browser shows,
-                       re-attachable by rename and clearable by forget; a picture
-                       whose draw is still running waits),
+                       banner shows; remove() = THE removal — there is one Delete
+                       button and it takes the FILE and the ROW together (the two
+                       halves the old "Delete file" + "Forget record" pair made the
+                       user click in sequence were one action pretending to be two),
+                       and it also drops the id from every chat LINE that showed the
+                       picture (ChatsService.dropImageId — a card left pointing at a
+                       file that no longer exists is a permanently broken placeholder,
+                       and a line whose whole content WAS that picture goes with it),
+                       a picture whose draw is still running waits, and
+                       replaceFile() = the "From disk…" of a picture of the data
+                       folder: new bytes AT THE SAME ID (the id, so every line and
+                       every reference list, stays; the words of the row stay; only
+                       the file and its facts of size/mtime/sha256 change), which is
+                       how a record whose file is gone gets its picture back and how
+                       a picture is swapped for another file without leaving its
+                       prompt or its references behind,
                        create() = the "+ Add picture" of the browser: a picture
                        the user names himself — the id he writes is the path it
                        must live at (a picture path of the data folder, whose
@@ -203,7 +211,7 @@ backend/               Express API; also serves the built frontend
                        picture that is waiting for its generator, and `source` is
                        `upload` for a bare file and `manual` for anything that
                        says what it is, and
-                       regenerate() = the "Draw it again" of the browser: the
+                       regenerate() = the "Regenerate" under the picture: the
                        prompt of the row (or the one the dialog is holding) through
                        `ensureEnglishPrompt` and a job that writes AT THAT ID. It
                        WAITS for the job and answers with the row, because a
@@ -217,8 +225,8 @@ backend/               Express API; also serves the built frontend
                        DI_PICTURE_LIBRARY_SERVICE);
                        images.routes.ts — the /pictures routes (GET the catalog,
                        PATCH the edit, POST = create, POST /rename,
-                       POST /regenerate, POST /delete-file, DELETE =
-                       forget); the id travels in the body, never in the URL;
+                       POST /regenerate, POST /replace-file, DELETE =
+                       remove); the id travels in the body, never in the URL;
                        PictureLibraryService.test.ts +
                        ImageMetaService.test.ts — jest unit tests
     characters/        the character domain: the Character.ts type and the
@@ -317,7 +325,17 @@ backend/               Express API; also serves the built frontend
                        browser (repointImageId — the lines and the status maps
                        of every chat follow a renamed picture; repointImageIds
                        applies several replacements in ONE pass, which is what a
-                       trade of two ids needs — and is what the disk sync calls);
+                       trade of two ids needs — and is what the disk sync calls)
+                       and its removal (dropImageId — the picture browser's Delete
+                       takes the id out of every line's `images` and out of the
+                       status/error maps, and deletes a line that is left with
+                       neither pictures nor words, because a card whose whole
+                       content was a file that no longer exists is a placeholder
+                       that can never load; it deliberately does NOT touch other
+                       rows' `refs` — a reference whose file is gone is already
+                       dropped by resolveRefs and its `<imageN>` tag replaced, so
+                       a stored ref list needs no cleanup and rewriting a hundred
+                       prompts to delete one picture would be its own damage);
                        DI token DI_CHATS_SERVICE, the root folder and the
                        image-metadata service
                        injected); chats.routes.ts — the
@@ -412,8 +430,11 @@ backend/               Express API; also serves the built frontend
                        in-flight reply registry (beginReply/endReply/
                        cancelReply), the per-picture image operations (
                        regenerateImage, editPicture — the picture editor's save:
-                       description / prompt / the picture repointed at another
-                       file (`repointTo`) / kind "generated"|"file",
+                       description / prompt / kind "generated"|"file" (and
+                       `repointTo`, which the route still honours for a caller that
+                       names another existing id, though the editor no longer offers
+                       one: a picture is swapped for a FILE through the disk pick,
+                       never for another picture of the folder),
                        replaceImage — a disk file for the picture, filed by
                        storePictureFor where that line keeps its pictures —
                        cancelImage) and
@@ -530,15 +551,17 @@ frontend/              Angular app
                        the description/prompt/refs/orientation/kind — the row IS the
                        picture, so the current chat is re-read after it),
                        createPicture (the "+ Add picture"), regeneratePicture (the
-                       "Draw it again": it waits for the job, replaces the row with
-                       the answer and re-reads the chat; a failure is the banner,
-                       and the row is re-read anyway because the run may have
+                       "Regenerate" under the picture: it waits for the job, replaces
+                       the row with the answer and re-reads the chat; a failure is the
+                       banner, and the row is re-read anyway because the run may have
                        changed the file facts), renamePicture (the server-side file
-                       move; the catalog is re-read), plus the two
-                       halves of a removal: deletePictureFile (the file goes, the
-                       row stays) and forgetPicture (the row of a picture whose file
-                       is gone goes — it answers whether the dialog should close
-                       with the picture, because the caller may BE that dialog)
+                       move; the catalog is re-read), replacePictureFile (the "Pick a
+                       file…" of the "from a file" kind — new bytes AT THE SAME ID, so
+                       nothing that names the picture has to follow it), and the ONE
+                       deletePicture (the file and the record together, plus every
+                       chat line that showed the picture — it answers whether the
+                       dialog should close with the picture, because the caller may BE
+                       that dialog; there is no second half left to press)
     ui-store.ts        UiStore: cross-cutting UI state (global error banner)
     helpers.ts         pure helpers: chat labels, times, the chat title
                        (chatTitleOf) and the chat-row hint (chatHintOf),
@@ -571,33 +594,53 @@ frontend/              Angular app
                        caption is still mirrored into the message's `text` for the
                        readers of a line — a model without vision is told that
                        sentence — it is only not painted on the screen)
-    picture-dialog/    THE picture editor — the one dialog for one picture, opened
+    picture-dialog/    THE picture editor — the ONE dialog for one picture, opened
                        by the ✎ of a line of a chat, by a tile of the picture
                        browser or by its "+ Add picture" (ImageStore.pictureEdit
                        is the target: {kind:'message'}, {kind:'library', id} or
-                       {kind:'new'}). The kind (generated / from a file), then the
-                       TWO fields in
+                       {kind:'new'}) and saying NOTHING of where it came from. The
+                       target decides only WHERE the write goes (the chat, the
+                       images table, a create); the FIELDS are identical for all
+                       three, because nothing about a picture changes because of
+                       which screen it was clicked on: the kind (generated / from a
+                       file) is switchable for a picture of the browser exactly as
+                       for one of a line, the ID field with its Rename is there for
+                       every picture that has a path, and the one Delete takes the
+                       file and the record together. Then the TWO fields in
                        the order of the two stages a picture is planned in: the
                        DESCRIPTION first (with "From the chat" — stage one, the
-                       idea taken from the conversation — and "Describe the
-                       picture", the vision call) and the PROMPT below it (with
+                       idea taken from the conversation, and therefore only for the
+                       generated kind: a picture that is "just a file" is never
+                       drawn, so a sentence about the NEXT picture would lead
+                       nowhere — and "Describe the picture", the vision call, which
+                       stays for both kinds because it reads the bytes that are
+                       there) and the PROMPT below it (with
                        "Prompt and references" — stage two, the sentence turned
                        into what the generator reads, together with the pictures
-                       it names — and "Make it English"), the picture id pick of
-                       the data folder (GET /pictures) / a file from disk, the
-                       preview; and — for a picture of the data folder — the ID
-                       field with its Rename, the "used as a reference by N" hint
-                       and the two halves of a removal (Delete file / Forget
-                       record), which is where those functions went when the
-                       browser lost its editor pane.
+                       it names — and "Make it English"), the file from disk for
+                       the "from a file" kind, the
+                       preview with its usage corner; and the ID
+                       field with its Rename and the ONE Delete button (armed by a
+                       second click), which is where those functions went when the
+                       browser lost its editor pane. There is NO pick of the
+                       pictures the folder already holds — neither for the picture
+                       itself nor for its reference set: a picture is changed by
+                       naming a FILE, and the disk is where the user's files are
+                       (a file he picks that is byte-identical to one the app
+                       already holds still gives that picture's id, so nothing is
+                       duplicated by the round trip through the disk).
+                       There is NO Close button — the ✕ of the window is the way
+                       out, and a second one would be a second thing doing nothing.
                        Save only edits that picture; drawing it again is the
-                       dialog's own button (↻ of the card stays the quick way in a
-                       chat), and it appears for any picture that HAS a prompt —
+                       dialog's own button RIGHT UNDER THE PICTURE (not in the
+                       actions bar: on a tall window the bar is off the screen
+                       while the picture is not), and it appears for any picture
+                       that HAS a prompt —
                        including a record whose file is not there yet, which is how
                        a picture created from words gets its pixels. A NEW picture
                        is the same form: the ID field says where it goes, the file
                        is optional, and after Create the dialog keeps editing what
-                       it made (so Rename and Draw it again are there for it).
+                       it made (so Rename and Regenerate are there for it).
                        The one place a LITERAL prompt is ever written
     picture-request-dialog/
                        the 🎨 dialog (opened by the 🎨 of the input bar): one
@@ -1322,12 +1365,13 @@ override the individual folders; `SILLYTALK_LISTEN` overrides the listen address
   still being generated waits (`ChatsService.hasPendingImage`, the same guard a chat rename
   applies, because a running job writes to the path it was given). A name that is taken, outside
   the picture folders or not a picture format is a 400 with the reason.
-  `POST /api/pictures/delete-file` (body `{ id }`) removes the FILE of a picture and keeps its
-  record — the words of a picture can be worth more than its pixels, so throwing the file away does
-  not have to cost the caption, the prompt or the reference set: the row stays (the browser shows it
-  as the orphan it now is, its facts of the file kept, since those are how a record finds its file
-  again), and Rename can later point it at another picture. A picture whose draw is still running is
-  refused — the job writes to exactly this path.
+  `POST /api/pictures/replace-file` (body `{ id, data }`) hands a picture of the data folder a file
+  of the user's disk AT THE SAME ID — the "Pick a file…" of the "from a file" kind. The id is what
+  every chat line and every stored reference list names, so a swap that keeps the id needs no
+  repointing anywhere; the row's words (description, prompt, refs) stay with it and only the file and
+  its facts of size/mtime/sha256 are rewritten, which is also how a record whose file is gone gets
+  its picture back. It needs a row or a file at that id (a create is `/api/pictures`), a path that
+  really is a picture of the folders, and no draw still running on it.
   **Keeping those facts is what makes a hand-move recoverable, and it is also what makes an orphan
   reach for a look-alike:** the next sync may attach such a record to any file that appears carrying
   exactly these bytes, so of two byte-identical pictures the orphan takes whichever one it reads
@@ -1335,9 +1379,17 @@ override the individual folders; `SILLYTALK_LISTEN` overrides the listen address
   copies for exactly this reason) — but it is why a test that deletes a file must not leave the
   orphan behind in the shared data folder: every picture the e2e mock generator draws has the same
   bytes, so a stranded record steals the next test's file.
-  `DELETE /api/pictures` (body `{ id }`) is the other half: it forgets the record of a picture whose
-  file is gone, and refuses one whose file still exists (losing a caption because the wrong row was
-  clicked is worse than a stray row — the file is the other button's business). The id travels in
+  `DELETE /api/pictures` (body `{ id }`) is THE removal — one button, and it takes everything: the
+  FILE, the ROW, and the id out of every chat line that showed the picture
+  (`ChatsService.dropImageId`, which also deletes a line left with neither pictures nor words). The
+  old pair — "Delete file" keeping the record, then "Forget record" — made the user press two buttons
+  for one intention and left a stranded row in between, and a card left pointing at a file that no
+  longer exists is a placeholder that can never load, so cleaning the lines is not a side effect to
+  regret but the point. A picture whose draw is still running is refused — the job writes to exactly
+  this path. Other rows' `refs` are deliberately NOT rewritten: a reference whose file is gone is
+  already dropped when a job resolves its references and its `<imageN>` tag replaced by what it
+  showed, so a stored list needs no cleanup and editing a hundred prompts to delete one picture
+  would be damage of its own. The id travels in
   the body, never in the URL (it is a path).
   Every entry also carries `referencedBy` — how many OTHER pictures name it in the reference set
   of their prompt — `shownIn` — how many chat LINES show it (`ChatsService.imageUsageCounts`, one pass
@@ -1392,7 +1444,9 @@ override the individual folders; `SILLYTALK_LISTEN` overrides the listen address
   is what the picture editor saves — every other field is a field of that picture's row: the
   description and the prompt, `repointTo` — an existing picture id of the data folder the picture
   should point at instead (its generation data is dropped; a picture whose draw is still `pending`
-  refuses the swap), and
+  refuses the swap) — a capability the route still honours for a caller that names another id, though
+  the editor can no longer send it: a picture is changed by naming a FILE, never by picking another
+  picture out of the folder, and
   `kind` — `"generated"` (keep/create the generation fields, source `manual` when it had none) or
   `"file"` (drop them from the row, or the prompt would come back on the next read). An empty prompt
   is a real edit — the picture then has nothing to redraw from. `refs` — the picture ids the saved
@@ -1852,19 +1906,26 @@ that needs the databases resolves them here — the one place allowed to.
   English", which translates + shapes the
   typed text for the generator) and an **orientation** pick (square / portrait / landscape,
   `picture-orientation`) — the picture's own shape, which "Prompt and references" fills from the
-  plan and the user can override before Save — or **from a file** — the picture's id, picked from the catalog of
-  the data folder (`GET /api/pictures`, the same list the picture browser shows) or from disk; a file
+  plan and the user can override before Save — or **from a file** — the bytes the user names on his
+  disk (`picture-file`); a file
   picked from disk is filed where the LINE it joins keeps its pictures (`ReplyService.storePictureFor`:
   the persona's folder for the user's line, the character's for hers, the chat's for a neutral card),
-  because the id is the app's only statement of whose a picture is. Both carry a **description** (with
-  "From the chat", which lets the model say what the next picture of this conversation should show,
-  and "Describe the picture", a vision call). **The dialog has no "who is on this picture" control
+  because the id is the app's only statement of whose a picture is, and for a picture of the data
+  folder it goes through `POST /api/pictures/replace-file` instead, which writes AT THE SAME ID and
+  therefore needs no repointing. **There is no pick of the pictures the folder already holds — not
+  for the picture itself and not for its reference set.** A picture is changed by naming a file, and
+  the disk is where the user's files are; a file whose bytes match a picture the app already holds
+  still gives that picture's id back (the usual size + sha256 de-dup), so nothing is duplicated by
+  the round trip. Both kinds carry a **description** (with
+  "Describe the picture", a vision call, and — for the generated kind only — "From the chat", which
+  lets the model say what the next picture of this conversation should show; a picture that is "just
+  a file" is never drawn, so that sentence would fill the caption with words that lead nowhere, and
+  the button is simply not rendered for it). **The dialog has no "who is on this picture" control
   at all** — nothing in the app stores that: it reads off the picture itself, the folder its id names
   and what its description says (see the cast bullet). A generated picture also carries the
   **reference set** its prompt names, in order (`.refs` / `.ref` chips) — and the set is **edited
-  here**, not only written by the model: each chip has its own ✕ (`picture-ref-remove`), another
-  picture of the data folder is picked from the same catalog (`picture-ref-add`), and a file of the
-  disk goes in through `picture-ref-file`, which POSTs `/api/chats/:id/picture-import` first, because
+  here**, not only written by the model: each chip has its own ✕ (`picture-ref-remove`) and a file of
+  the disk goes in through `picture-ref-file`, which POSTs `/api/chats/:id/picture-import` first, because
   a prompt can only name a picture that really has an id (the bytes land in the CHAT's folder — an
   ingredient of the conversation, shown in no line, so nobody's own picture; a byte-identical
   picture the app already holds gives its existing id back rather than a copy). Taking one out says
@@ -1880,23 +1941,27 @@ that needs the databases resolves them here — the one place allowed to.
   waits. Save sends only the fields the
   dialog actually changed: a picture that was not touched there keeps its `refs`
   (`sameList` compares against what the picture said on open — and an empty list IS a change, so
-  clearing works), and the body always names the picture being edited (`image`), with another picture
-  asked for as `repointTo`.
+  clearing works), and the body always names the picture being edited (`image`).
   Save only edits what the picture says and which file it
-  points at; drawing it again is the dialog's own **"Draw it again"** (`picture-regenerate`), which is
+  holds; drawing it again is the dialog's own **"Regenerate"** (`picture-regenerate`) sitting **right
+  under the preview**, not in the actions bar — it is what the picture above it would turn into, and
+  on a tall window the bar is off the screen while the picture is not. It is
   there for ANY picture that has a prompt — including a record whose file is not there yet, which is
   how a picture created from words gets its pixels — while ↻ of a card in a chat stays the quick way.
   A picture of the data folder is redrawn by `POST /api/pictures/regenerate`, which WAITS for the job
   (nothing else polls a picture that sits in no dialogue, and the generator's own reason is the answer
   the user needs); a picture of a line keeps the usual background job and the chat's polling.
-  **What the browser's editor pane used to hold is here now**: the **ID** field of a picture of the
-  data folder with its **Rename** action right beside it (`.id-row`), and the **two halves of a removal**
-  — **Delete
-  file** (`picture-delete-file`, a picture that has one) and **Forget record** (`picture-forget`, a row
-  whose file is gone), never both at once and each armed by a second click. For a NEW picture the same
-  field means the opposite — where the file is going to live — and neither Rename nor Draw exists until
+  **What the browser's editor pane used to hold is here now, and for EVERY picture rather than only
+  for one of the data folder**: the **ID** field with its **Rename** action right beside it
+  (`.id-row`) — a picture of a chat line has a path too, and renaming it moves that file and every
+  line that shows it — and the **one Delete** (`picture-delete`) that takes the file, the record and
+  the picture's place in the chat lines together, armed by a second click. There is no second button
+  to press afterwards: the old "Delete file" then "Forget record" was one intention split in two, with
+  a stranded row in between. For a NEW picture the same
+  field means the opposite — where the file is going to live — and neither Rename nor Regenerate exists until
   it does; after Create the dialog keeps editing the picture it made, so "create it, then draw it" is
-  one continuous action.
+  one continuous action. **There is no Close button** — the ✕ of the window (`picture-close`) is the
+  way out, and a Cancel beside it would be a second control doing the same thing.
   **A field's explanation is its tooltip, never a paragraph under it.** Every `.dialog-hint` that said
   how the app works ("Both only fill this field — Save is still the write", the `<image1>` tag rule,
   what a rename drags along, where a file picked from disk goes) is now the `title` of the field's own
@@ -1912,9 +1977,15 @@ that needs the databases resolves them here — the one place allowed to.
   the ✎ of a chat line has never opened the browser, and its table would be empty. This is why the
   "Used as a reference by N other picture(s)" line under the ID field is GONE: the corner says the same
   number where the picture it describes is, and a second copy of a count is a second thing to keep true.
-  The dialog is destroyed/re-initialized per picture, so it always reads it from the store, and it
+  **That same snapshot is also what answers `exists()` — whether the picture has a file at all — so
+  every action of this dialog that can create or replace the file has to re-read it** (create, rename,
+  a Save that handed the picture a disk file, and "Regenerate"): the browser's store learns about the
+  new file, the dialog's own copy does not, and a preview that keeps asking the OLD row answers
+  "this file is no longer in the data folder" for a picture the run just drew — with the cache-busting
+  `rev=` of the media URL alone not enough, because the branch that renders the `<img>` is never
+  reached. The dialog is destroyed/re-initialized per picture, so it always reads it from the store, and it
   closes itself when the line is gone, when the message no longer carries the picture, when the chat
-  was switched away from, or when the record of a library picture was forgotten.
+  was switched away from, or when this dialog itself deleted the picture.
 - **A character/persona card has no appearance field.** The dialogs carry name, description, the
   avatar and Delete/Clone only — the description is the single text the picture planner reads for the
   look (see the cast bullet), so a user who wants the same face in every picture writes it into the
@@ -1974,7 +2045,7 @@ that needs the databases resolves them here — the one place allowed to.
   disagree with. Its description keeps the **"Describe the picture"** helper (`picture-describe`, the
   same call the chat's editor has): the model that looks is the OPEN CHAT's vision model, so with no
   chat at all the button is disabled, and the answer only fills the form — Save is still the write.
-  Renaming, the reference count and the two halves of a removal are the DIALOG's buttons now; the grid
+  Renaming, the reference count and the one removal are the DIALOG's buttons now; the grid
   only refreshes around them, because the store re-reads the catalog after every one — a renamed tile is
   suddenly at its new title, a deleted file turns its tile into the dimmed orphan, a forgotten record
   takes its tile away.
@@ -2335,24 +2406,31 @@ that needs the databases resolves them here — the one place allowed to.
   card, by a TILE of the picture browser or by its `picture-add` — carries `picture-kind-generated` /
   `picture-kind-file` (the radios, and only for a picture of a line), `picture-prompt`,
   `picture-description`,
-  `picture-description-from-chat` (stage one — "From the chat") and `picture-describe` (the vision
+  `picture-description-from-chat` (stage one — "From the chat", rendered for the GENERATED kind only:
+  a picture that is "just a file" is never drawn, so there is no next picture to plan) and
+  `picture-describe` (the vision
   call) under the description, `picture-prompt-from-description` (stage two — "Prompt and
   references", disabled while the description is empty) and
   `picture-prompt-english`, `picture-orientation` (the square / portrait / landscape pick of a
-  generated picture, filled by "Prompt and references" and overridable), `picture-id` (the catalog
-  `<select>` a "from a file" line picture points at), `picture-file` (the disk pick — both for that kind
-  and for a new picture), the reference set the prompt names
-  (`.refs` / `.ref` chips, each with `picture-ref-remove`) with its two ways to add
-  (`picture-ref-add` — the catalog `<select>` — and `picture-ref-file` — the disk pick),
-  `picture-regenerate` ("Draw it again": there for ANY picture that has a prompt, including a record
+  generated picture, filled by "Prompt and references" and overridable), `picture-file` (the disk pick
+  of the "from a file" kind and of a new picture — the ONLY way a picture gets other bytes: there is
+  no catalog `<select>` of the pictures the folder already holds, neither here nor for a reference),
+  the reference set the prompt names
+  (`.refs` / `.ref` chips, each with `picture-ref-remove`) with its one way to add
+  (`picture-ref-file` — the disk pick),
+  `picture-regenerate` ("Regenerate", rendered directly under the preview rather than in the actions
+  bar: there for ANY picture that has a prompt, including a record
   whose file is not there yet, absent for a new one that has no path), `picture-save` (Save / Create)
-  and `picture-cancel` (Close / Cancel). A picture of the data folder is edited in this same dialog, so
-  it also carries the `picture-id-input` with
-  `picture-rename` right of the field (disabled until the id differs), the usage corner of the preview
-  (`picture-use-shown` "N chat(s)" and `picture-used-by` "N refs", each only when non-zero), and the two
-  halves of a removal — `picture-delete-file` for a
-  picture that has a file and `picture-forget` for one whose file is gone (never both; both are armed by
-  a second click and carry the `armed` class meanwhile). The picture BROWSER (the ⋮ menu →
+  and nothing else in the bar but `picture-delete` — there is **no `picture-cancel`**; the ✕ of the
+  window is `picture-close`. Every picture is edited in this one dialog, whichever way it was opened,
+  so it always carries the `picture-id-input` with
+  `picture-rename` right of the field (disabled until the id differs) — for a picture of a chat line
+  exactly as for one of the browser — the usage corner of the preview
+  (`picture-use-shown` "N chat(s)" and `picture-used-by` "N refs", each only when non-zero), and the
+  one removal, `picture-delete`, which takes the file, the record and the picture's place in the chat
+  lines together (armed by a second click and carrying the `armed` class meanwhile; the same button
+  clears a record whose file is already gone, so there is no second half to press). The picture
+  BROWSER (the ⋮ menu →
   `picture-library` opens the `picture-library` modal, closed by `picture-library-close`) is the GRID
   and its toolbar only: `picture-filter` (the search), `picture-sort` (the order pick: `newest` / `id`),
   `picture-add` ("+ Add picture"), `picture-group` (one group — its `.group-title` names the owner, its

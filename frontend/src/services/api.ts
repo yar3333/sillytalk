@@ -544,13 +544,12 @@ export class ApiService {
   }
 
   // Edits what ONE picture of a message says about itself — the picture-editor
-  // dialog: the description (what is on it), the prompt it is redrawn with,
-  // another picture of the data folder to point the line at instead
-  // (`repointTo`) and what the picture IS now (`kind`). `image` names WHICH
-  // picture of the line is meant — a line may show several — and is the same
-  // field every other per-picture route uses. Everything edited here is a field
-  // of the picture's row of the images table, so the picture and every line that
-  // shows it are never two versions of the same thing.
+  // dialog: the description (what is on it), the prompt it is redrawn with, and
+  // what the picture IS now (`kind`). `image` names WHICH picture of the line is
+  // meant — a line may show several — and is the same field every other
+  // per-picture route uses. Everything edited here is a field of the picture's
+  // row of the images table, so the picture and every line that shows it are
+  // never two versions of the same thing.
   patchPicture(
     chatId: string,
     messageId: string,
@@ -558,7 +557,6 @@ export class ApiService {
     patch: {
       description?: string;
       prompt?: string;
-      repointTo?: string;
       kind?: 'generated' | 'file';
       refs?: string[];
       orientation?: ComfyUiOrientation;
@@ -571,9 +569,9 @@ export class ApiService {
   }
 
   // The picture browser: every picture of the data folder with the row of the
-  // images table that describes it, newest first. Also the "from a file" pick of
-  // the picture editor — one catalog for both, so the two can never disagree
-  // about what the data folder holds.
+  // images table that describes it, newest first. The picture editor reads the
+  // same list for the usage counts of the picture it holds, so the two never
+  // disagree about what the data folder holds.
   listPictures(): Promise<{ pictures: Picture[] }> {
     return this.req<{ pictures: Picture[] }>('/pictures');
   }
@@ -636,24 +634,25 @@ export class ApiService {
     });
   }
 
-  // Drops the record of a picture whose file is gone. The record half of what
-  // the browser can delete: the app never clears the words of a picture that is
-  // still there, so such a picture comes back as a 400 with the reason.
-  forgetPicture(id: string): Promise<{ forgotten: string }> {
-    return this.req<{ forgotten: string }>('/pictures', {
+  // Deletes a picture: its file and its record go together, and every chat line
+  // that shows it loses that picture. Whichever of the two is really there goes,
+  // so this is also how the record of a picture whose file was removed outside the
+  // app is cleared.
+  deletePicture(id: string): Promise<{ deleted: string }> {
+    return this.req<{ deleted: string }>('/pictures', {
       method: 'DELETE',
       body: JSON.stringify({ id }),
     });
   }
 
-  // Removes the FILE of a picture and keeps its record: the description, the
-  // prompt and the references stay in the images table, so the words of the
-  // picture outlive the file and can be attached to another one later. The
-  // record of a picture that has no file comes back as a 404.
-  deletePictureFile(id: string): Promise<{ deleted: string }> {
-    return this.req<{ deleted: string }>('/pictures/delete-file', {
+  // Puts another file under an existing picture — the "From a file" switch of the
+  // editor for a picture of the data folder. The id does not move, so the cards
+  // and the reference lists that name it need nothing, and the words of its row
+  // stay with the picture.
+  replacePictureFile(id: string, data: string): Promise<{ picture: Picture }> {
+    return this.req<{ picture: Picture }>('/pictures/replace-file', {
       method: 'POST',
-      body: JSON.stringify({ id }),
+      body: JSON.stringify({ id, data }),
     });
   }
 

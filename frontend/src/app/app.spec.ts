@@ -1513,7 +1513,7 @@ describe('PictureDialog — the picture editor', () => {
   // dialog takes a picture out of it and puts another in — one the app already
   // owns, or a file of the disk, which the server files first because a prompt
   // can only name a picture that has an id.
-  it('the reference set is edited here: a chip goes out, the folder and the disk put pictures in', async () => {
+  it('the reference set is edited here: a chip goes out, a file of the disk puts one in', async () => {
     const { fixture, el } = await render(
       card({ generation: { prompt: 'a red fox', source: 'manual', refs: [otherImage] } }),
     );
@@ -1527,29 +1527,20 @@ describe('PictureDialog — the picture editor', () => {
     expect(el.querySelectorAll('.refs .ref')).toHaveLength(0);
     expect(el.querySelector('.refs-none')).not.toBeNull();
 
-    // In, from the data folder. The card's own picture is not offered (a picture
-    // is never its own reference) and a picture the set already names is not
-    // offered twice.
-    const add = () => el.querySelector('[data-testid=picture-ref-add]') as HTMLSelectElement;
-    expect(Array.from(add().options).map((o) => o.value)).toEqual(['', otherImage]);
-    add().value = otherImage;
-    add().dispatchEvent(new Event('change'));
-    fixture.detectChanges();
-    expect(el.querySelectorAll('.refs .ref')).toHaveLength(1);
-    expect(Array.from(add().options).map((o) => o.value)).toEqual(['']);
-
     // In, from disk: the bytes are filed first and the id they came back with
-    // joins the set.
+    // joins the set. There is no pick of the pictures the folder already holds —
+    // a reference is a file the user chooses, and the disk is where his files are.
     const input = el.querySelector('[data-testid=picture-ref-file]') as HTMLInputElement;
+    expect(el.querySelector('[data-testid=picture-ref-add]')).toBeNull();
     const file = new File([new Uint8Array([1, 2, 3])], 'face.png', { type: 'image/png' });
     Object.defineProperty(input, 'files', { value: [file], configurable: true });
     input.dispatchEvent(new Event('change'));
     for (let i = 0; i < 50; i++) {
       await new Promise((r) => setTimeout(r, 10));
       fixture.detectChanges();
-      if (el.querySelectorAll('.refs .ref').length === 2) break;
+      if (el.querySelectorAll('.refs .ref').length === 1) break;
     }
-    expect(el.querySelectorAll('.refs .ref')).toHaveLength(2);
+    expect(el.querySelectorAll('.refs .ref')).toHaveLength(1);
     expect(imported).toHaveLength(1);
     expect(imported[0].chatId).toBe('chat-1');
     expect(imported[0].name).toBe('face.png');
@@ -1557,8 +1548,8 @@ describe('PictureDialog — the picture editor', () => {
 
     (el.querySelector('[data-testid=picture-save]') as HTMLButtonElement).click();
     await tick();
-    // the edited set travels with the prompt it belongs to, in the new order
-    expect(patched[0]?.patch['refs']).toEqual([otherImage, 'chat-1/a-face-on-disk-0a1b2c.png']);
+    // the edited set travels with the prompt it belongs to
+    expect(patched[0]?.patch['refs']).toEqual(['chat-1/a-face-on-disk-0a1b2c.png']);
   });
 
   it('the dialog offers no "who is on this picture" control — the picture says it itself', async () => {
@@ -1589,18 +1580,17 @@ describe('PictureDialog — the picture editor', () => {
     });
   });
 
-  it('a picture somebody brought opens in "from a file": the catalog id pick saves it as a file', async () => {
+  it('a picture somebody brought opens in "from a file": no prompt, no catalog pick, only the disk', async () => {
     const { el } = await render(card({ generation: { source: 'upload' }, description: 'my photo' }));
     expect((el.querySelector('[data-testid=picture-kind-file]') as HTMLInputElement).checked).toBe(true);
     expect(el.querySelector('[data-testid=picture-prompt]')).toBeNull();
+    // the picture of the data folder is not picked from a list: a file the user
+    // hands this card comes from his disk
+    expect(el.querySelector('[data-testid=picture-id]')).toBeNull();
+    expect(el.querySelector('[data-testid=picture-file]')).not.toBeNull();
+    // and the dialog says where the picture lives, whatever screen it came from
+    expect((el.querySelector('[data-testid=picture-id-input]') as HTMLInputElement).value).toBe(cardImage);
 
-    const select = el.querySelector('[data-testid=picture-id]') as HTMLSelectElement;
-    // the catalog of the data folder, the picture's own id selected
-    expect(Array.from(select.options).map((o) => o.value)).toEqual(['', cardImage, otherImage]);
-    expect(select.value).toBe(cardImage);
-
-    select.value = otherImage;
-    select.dispatchEvent(new Event('change'));
     (el.querySelector('[data-testid=picture-save]') as HTMLButtonElement).click();
     await tick();
 
@@ -1609,9 +1599,7 @@ describe('PictureDialog — the picture editor', () => {
         chatId: 'chat-1',
         messageId: 'card-1',
         image: cardImage,
-        // the LINE is pointed at another picture of the data folder — the id of
-        // the picture the fields above now describe
-        patch: { description: 'my photo', kind: 'file', repointTo: otherImage },
+        patch: { description: 'my photo', kind: 'file' },
       },
     ]);
   });
@@ -1936,11 +1924,11 @@ describe('PictureLibrary — the picture grid', () => {
   });
 });
 
-// The same editor dialog, opened for a picture of the data folder (a tile of the
-// browser) and for a picture that does not exist yet (its "+ Add picture"). What
-// is different from a picture of a line: the writes go to the images table, the
-// ID field is the picture's own with its Rename, and the two halves of a removal
-// and the generator live here.
+// The SAME editor dialog, opened for a picture of the data folder (a tile of the
+// browser) and for a picture that does not exist yet (its "+ Add picture"). Only
+// where the write goes is different — the images table rather than the chat; the
+// fields, the kind pick, the ID with its Rename and the one Delete are the ones a
+// picture of a line shows.
 describe('PictureDialog — a picture of the data folder', () => {
   const boat = 'chat-1/a-red-boat-1a2b3c.png';
   const anchor = 'characters/alice/photo1.jpg';
@@ -1949,8 +1937,8 @@ describe('PictureDialog — a picture of the data folder', () => {
   let renamed: { id: string; newId: string }[];
   let created: Record<string, unknown>[];
   let regenerated: { id: string; prompt?: string }[];
-  let forgotten: string[];
   let deleted: string[];
+  let replacedFile: { id: string; data: string }[];
   let renameFails: string | null;
 
   function fakeApi(): any {
@@ -1988,16 +1976,20 @@ describe('PictureDialog — a picture of the data folder', () => {
         listed = listed.map((p) => (p.id === id ? { ...p, id: newId } : p));
         return Promise.resolve({ picture: { ...row, id: newId } });
       },
-      forgetPicture: (id: string) => {
-        forgotten.push(id);
-        listed = listed.filter((p) => p.id !== id);
-        return Promise.resolve({ forgotten: id });
-      },
-      deletePictureFile: (id: string) => {
+      // The one removal: the file and the record go together, so the tile leaves
+      // the catalog entirely.
+      deletePicture: (id: string) => {
         deleted.push(id);
-        // the server keeps the row and loses the file — which is the whole point
-        listed = listed.map((p) => (p.id === id ? { ...p, exists: false } : p));
+        listed = listed.filter((p) => p.id !== id);
         return Promise.resolve({ deleted: id });
+      },
+      // "From a file" for a picture of the folder: new bytes at the SAME id.
+      replacePictureFile: (id: string, data: string) => {
+        replacedFile.push({ id, data });
+        const row = listed.find((p) => p.id === id)!;
+        const next = { ...row, exists: true };
+        listed = listed.map((p) => (p.id === id ? next : p));
+        return Promise.resolve({ picture: next });
       },
       getCharacters: () => Promise.resolve([]),
       getUsers: () => Promise.resolve([]),
@@ -2055,8 +2047,8 @@ describe('PictureDialog — a picture of the data folder', () => {
     renamed = [];
     created = [];
     regenerated = [];
-    forgotten = [];
     deleted = [];
+    replacedFile = [];
     renameFails = null;
   });
 
@@ -2077,9 +2069,9 @@ describe('PictureDialog — a picture of the data folder', () => {
     // a picture no chat line shows carries no chats chip — the corner says nothing
     // when it has nothing to say
     expect(el.querySelector('[data-testid=picture-use-shown]')).toBeNull();
-    // a picture of the folder is not a line, so it has no kind pick and no
-    // "point the line at another picture" select
-    expect(el.querySelector('[data-testid=picture-kind-generated]')).toBeNull();
+    // the SAME dialog a chat line opens: the kind is switchable here too, and a
+    // picture is not picked from a list of the folder — a file comes from the disk
+    expect((el.querySelector('[data-testid=picture-kind-generated]') as HTMLInputElement).checked).toBe(true);
     expect(el.querySelector('[data-testid=picture-id]')).toBeNull();
   });
 
@@ -2110,7 +2102,7 @@ describe('PictureDialog — a picture of the data folder', () => {
     // picture and its fields
     const printed = [...el.querySelectorAll('.dialog-hint')].map((h) => h.textContent).join(' ');
     expect(printed).not.toContain('Save is still the write');
-    expect(printed).not.toContain('Draw it again');
+    expect(printed).not.toContain('the button under it');
   });
 
   it('Save writes the row of the picture — the kind and the shape with it', async () => {
@@ -2181,7 +2173,7 @@ describe('PictureDialog — a picture of the data folder', () => {
     expect(TestBed.inject(ImageStore).pictureEdit()).toEqual({ kind: 'library', id: boat });
   });
 
-  it('"Draw it again" runs the prompt the dialog holds through the generator', async () => {
+  it('"Regenerate" runs the prompt the dialog holds through the generator', async () => {
     const el = await renderLibrary(boat);
     const prompt = el.querySelector('[data-testid=picture-prompt]') as HTMLTextAreaElement;
     prompt.value = 'a blue fox';
@@ -2199,12 +2191,13 @@ describe('PictureDialog — a picture of the data folder', () => {
     expect(el.querySelector('[data-testid=picture-regenerate]')).toBeNull();
   });
 
-  it('deleting the FILE keeps the record — the words outlive the pixels', async () => {
+  it('Delete takes the file and the record together — one button, no second half', async () => {
     const el = await renderLibrary(boat);
-    // the picture has a file, so this is the button that removes it; "Forget
-    // record" is not offered while there is something to keep
+    const del = el.querySelector('[data-testid=picture-delete]') as HTMLButtonElement;
+    // there is no other removal here: the user does not throw the pixels away
+    // first and the words afterwards
+    expect(el.querySelector('[data-testid=picture-delete-file]')).toBeNull();
     expect(el.querySelector('[data-testid=picture-forget]')).toBeNull();
-    const del = el.querySelector('[data-testid=picture-delete-file]') as HTMLButtonElement;
 
     // armed by the first click, like every irreversible action here
     del.click();
@@ -2217,30 +2210,69 @@ describe('PictureDialog — a picture of the data folder', () => {
     await tick();
 
     expect(deleted).toEqual([boat]);
-    const store = TestBed.inject(PictureLibraryStore);
-    expect(store.pictures().some((p) => p.id === boat)).toBe(true);
-    expect(store.pictures().find((p) => p.id === boat)?.exists).toBe(false);
-    // and the other half of the removal is what the record offers now
-    expect(el.querySelector('[data-testid=picture-forget]')).not.toBeNull();
+    expect(TestBed.inject(PictureLibraryStore).pictures().some((p) => p.id === boat)).toBe(false);
+    // with the file and the record gone there is nothing left to edit
+    expect(TestBed.inject(ImageStore).pictureEdit()).toBeNull();
   });
 
-  it('forgetting a record whose file is gone closes the dialog — there is nothing left to edit', async () => {
+  it('the same button clears the record of a picture whose file is already gone', async () => {
     const lost = 'chat-9/gone-1a2b3c.png';
     const el = await renderLibrary(lost);
-    expect(el.querySelector('[data-testid=picture-delete-file]')).toBeNull();
-    const forget = el.querySelector('[data-testid=picture-forget]') as HTMLButtonElement;
+    const del = el.querySelector('[data-testid=picture-delete]') as HTMLButtonElement;
 
-    forget.click();
+    del.click();
     await tick();
-    expect(forgotten).toEqual([]);
-    expect(forget.classList.contains('armed')).toBe(true);
+    expect(deleted).toEqual([]);
+    expect(del.classList.contains('armed')).toBe(true);
 
-    forget.click();
+    del.click();
     await tick();
     await tick();
 
-    expect(forgotten).toEqual([lost]);
+    expect(deleted).toEqual([lost]);
     expect(TestBed.inject(ImageStore).pictureEdit()).toBeNull();
+  });
+
+  it('"From a file" hands a picture of the folder a file of the disk, at the same id', async () => {
+    const el = await renderLibrary(boat);
+    (el.querySelector('[data-testid=picture-kind-file]') as HTMLInputElement).click();
+    await tick();
+    const input = el.querySelector('[data-testid=picture-file]') as HTMLInputElement;
+    const file = new File([new Uint8Array([1, 2, 3])], 'new-boat.png', { type: 'image/png' });
+    Object.defineProperty(input, 'files', { value: [file], configurable: true });
+    input.dispatchEvent(new Event('change'));
+    for (let i = 0; i < 50; i++) {
+      await new Promise((r) => setTimeout(r, 10));
+      if (el.querySelector('[data-testid=picture-save]')) break;
+    }
+    (el.querySelector('[data-testid=picture-save]') as HTMLButtonElement).click();
+    await tick();
+    await tick();
+
+    // the bytes went to the picture's own path, so nothing that names it follows
+    expect(replacedFile).toHaveLength(1);
+    expect(replacedFile[0].id).toBe(boat);
+    expect(replacedFile[0].data.startsWith('data:image/png')).toBe(true);
+    // and the row was told what the picture IS now
+    expect(edited[0]).toMatchObject({ id: boat, patch: { kind: 'file' } });
+  });
+
+  it('"From a file" loses "From the chat" — a picture that is never drawn has no next picture to plan', async () => {
+    const el = await renderLibrary(boat);
+    expect(el.querySelector('[data-testid=picture-description-from-chat]')).not.toBeNull();
+    expect(el.querySelector('[data-testid=picture-describe]')).not.toBeNull();
+
+    (el.querySelector('[data-testid=picture-kind-file]') as HTMLInputElement).click();
+    await tick();
+
+    // "From the chat" answers what the NEXT picture of the conversation should
+    // show — an idea for a prompt. A picture declared "just a file" has no prompt
+    // and draws nothing, so the sentence would fill the caption with words that
+    // lead nowhere.
+    expect(el.querySelector('[data-testid=picture-description-from-chat]')).toBeNull();
+    // The vision helper stays: it reads the bytes that are really there, and a
+    // caption of a file is as useful as one of a drawing.
+    expect(el.querySelector('[data-testid=picture-describe]')).not.toBeNull();
   });
 
   it('"+ Add picture" creates the picture at the path it was given and goes on editing it', async () => {

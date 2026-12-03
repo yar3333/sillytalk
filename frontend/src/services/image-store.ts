@@ -187,11 +187,11 @@ export class ImageStore {
   }
 
   // Saves the picture-editor dialog for ONE picture of a line. A picture the
-  // user calls "from a file" is re-pointed at the picture they picked — an id of
-  // the data folder or a file just read from disk — and stops claiming a
-  // generation; a "generated" picture keeps its place and gets the prompt it is
-  // redrawn with. The `image` id says WHICH picture of the line is meant, since
-  // a line may show several.
+  // user calls "from a file" gets the file they picked written into the folder
+  // this line keeps its pictures in and takes the old picture's place in the
+  // line, and stops claiming a generation; a "generated" picture keeps its place
+  // and gets the prompt it is redrawn with. The `image` id says WHICH picture of
+  // the line is meant, since a line may show several.
   // Resolves true when the saved picture was applied (the dialog closes).
   async savePictureEdit(
     messageId: string,
@@ -201,7 +201,6 @@ export class ImageStore {
       description: string;
       prompt?: string;
       orientation?: ComfyUiOrientation;
-      imageId?: string;
       data?: string;
       refs?: string[];
     },
@@ -231,9 +230,6 @@ export class ImageStore {
         // (<image1> is the first of them), so a picture redrawn later draws the
         // same face rather than a new one.
         ...(edit.kind === 'generated' && edit.refs ? { refs: edit.refs } : {}),
-        ...(edit.kind === 'file' && edit.imageId && edit.imageId !== target
-          ? { repointTo: edit.imageId }
-          : {}),
       });
       this.chatStore.applyChat(res.chat);
       return true;

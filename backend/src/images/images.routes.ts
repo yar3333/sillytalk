@@ -7,8 +7,8 @@ import { PictureLibraryService } from "./PictureLibraryService";
 // with what the images table says about it, and what the browser lets the user do
 // with one: edit its description/prompt/references/shape, rename it (which, an id
 // being a path, is a real file rename with the cards following it), create one
-// that no chat made, draw one again from its own prompt, and the two halves of a
-// removal.
+// that no chat made, draw one again from its own prompt, hand it another file, and
+// delete it.
 //
 // The picture id is a path, so it never goes into the URL — the id travels in
 // the body, which also keeps this free of any encoding rules for a value that
@@ -184,11 +184,11 @@ export function createPicturesRouter(library: PictureLibraryService): express.Ro
     }
   });
 
-  // Forgets the record of a picture whose file is gone — the record half of what
-  // the browser can delete, so an orphan row does not have to live forever. The
-  // service refuses a picture whose file still exists: removing the picture is
-  // the other route's job, and clearing the words of a picture that is still
-  // there is never what a click on the wrong row should have done.
+  // Deletes a picture — its file and its record together, with every chat line
+  // that shows it losing that picture. Whichever of the two is really there goes,
+  // so this is also how an orphan record (a file the user removed outside the app)
+  // is cleared. The reason a deletion is refused (a draw still writing this path)
+  // is the banner's text.
   router.delete("/", (req, res) => {
     const { id } = req.body ?? {};
     if (typeof id !== "string" || !PathHelper.resolvePictureId(id)) {
@@ -196,33 +196,32 @@ export function createPicturesRouter(library: PictureLibraryService): express.Ro
       return;
     }
     try {
-      if (!library.forget(id)) {
+      if (!library.remove(id)) {
         res.status(404).json({ error: `Unknown picture "${id}"` });
         return;
       }
-      res.json({ forgotten: id });
+      res.json({ deleted: id });
     } catch (err) {
       res.status(400).json({ error: (err as Error).message });
     }
   });
 
-  // Removes the FILE of a picture and keeps its record: the description, the
-  // prompt and the reference set stay in the images table, and the row becomes an
-  // orphan the browser shows dimmed — the words can be attached to another file
-  // later or cleared with the route above. What the lines of the chats that show
-  // this picture keep is the id, which now names a file that is not there.
-  router.post("/delete-file", (req, res) => {
-    const { id } = req.body ?? {};
+  // Puts another file under an existing picture — the "From a file" switch of the
+  // editor, where the user hands a picture of the data folder a file of his own.
+  // The id does not move, so the cards and the reference lists that name it need
+  // nothing; the words of the row stay with the picture.
+  router.post("/replace-file", (req, res) => {
+    const { id, data } = req.body ?? {};
     if (typeof id !== "string" || !PathHelper.resolvePictureId(id)) {
       res.status(400).json({ error: "Unknown picture" });
       return;
     }
+    if (typeof data !== "string" || !data) {
+      res.status(400).json({ error: "Expected the file (a data URL)" });
+      return;
+    }
     try {
-      if (!library.deleteFile(id)) {
-        res.status(404).json({ error: `There is no file at "${id}"` });
-        return;
-      }
-      res.json({ deleted: id });
+      res.json({ picture: library.replaceFile(id, data) });
     } catch (err) {
       res.status(400).json({ error: (err as Error).message });
     }

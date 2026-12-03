@@ -1052,6 +1052,51 @@ export class ChatsService {
     return touched;
   }
 
+  // Takes one picture out of every line that shows it — the trail of a picture the
+  // user deleted: its file and its record are gone, so a card naming it would
+  // point at nothing and stay broken forever. The per-picture status maps go with
+  // the id, and a line whose whole content WAS this one picture (the neutral card
+  // of the 🖼 / 📷 buttons) goes with it — a message with neither words nor a
+  // picture says nothing, exactly as in `ReplyService.appendAssistantReply`.
+  //
+  // The reference lists of OTHER pictures are left alone on purpose: a reference
+  // whose file is gone is dropped when the job is assembled and its `<imageN>` tag
+  // becomes what that picture showed, so a deleted picture costs a reference
+  // without rewriting somebody else's prompt behind the user's back.
+  //
+  // Returns how many messages were rewritten or removed.
+  dropImageId(imageId: string): number {
+    if (!imageId) return 0;
+    const db = this.db();
+    const rows = db
+      .prepare("SELECT chat_id AS chatId, id, data FROM messages WHERE data LIKE ?")
+      .all(`%"${imageId}"%`) as Array<{ chatId: string; id: string; data: string }>;
+    const update = db.prepare("UPDATE messages SET data = ? WHERE chat_id = ? AND id = ?");
+    const drop = db.prepare("DELETE FROM messages WHERE chat_id = ? AND id = ?");
+    let touched = 0;
+    for (const row of rows) {
+      let msg: ChatMessage;
+      try {
+        msg = JSON.parse(row.data) as ChatMessage;
+      } catch {
+        continue;
+      }
+      if (!Array.isArray(msg.images) || !msg.images.includes(imageId)) continue;
+      msg.images = msg.images.filter((image) => image !== imageId);
+      for (const key of ["imageStatus", "imageErrors"] as const) {
+        const map = msg[key] as Record<string, unknown> | undefined;
+        if (!map || !(imageId in map)) continue;
+        const next: Record<string, unknown> = { ...map };
+        delete next[imageId];
+        (msg as Record<string, unknown>)[key] = next;
+      }
+      if (msg.images.length === 0 && !String(msg.text ?? "").trim()) drop.run(row.chatId, row.id);
+      else update.run(this.messageData(msg), row.chatId, row.id);
+      touched += 1;
+    }
+    return touched;
+  }
+
   // Points every chat and every message at a participant whose ID changed —
   // a character folder or a persona folder was renamed, and an ID IS the folder
   // name, so it is written into the chats and not only into the catalog: a

@@ -146,16 +146,17 @@ export class PictureLibraryStore {
       });
   }
 
-  // Drops the record of a picture whose file is gone — an orphan row is what is
-  // left of a picture the user removed outside the app, and the browser is the
-  // only place it can be cleared. The server refuses a picture whose file still
-  // exists (the app does not delete pictures), so the refusal is the banner.
-  forgetPicture(id: string): Promise<boolean> {
+  // Deletes a picture — its file and its record together, with every chat line
+  // that shows it losing that picture. The answer says whether the picture is
+  // really gone, which is what tells the dialog holding it that it has nothing
+  // left to edit.
+  deletePicture(id: string): Promise<boolean> {
     if (!id) return Promise.resolve(false);
     return this.api
-      .forgetPicture(id)
+      .deletePicture(id)
       .then(() => {
         this.refresh();
+        this.refreshCurrentChat();
         return true;
       })
       .catch((e) => {
@@ -164,20 +165,23 @@ export class PictureLibraryStore {
       });
   }
 
-  // Removes the FILE of one picture and keeps its record — the words of a picture
-  // can be worth more than its pixels, and this is how a user throws the file
-  // away without losing them: the row stays (the grid shows it as the orphan it
-  // now is), the description and prompt stay editable, and Rename can point them
-  // at another file later.
-  deletePictureFile(id: string): void {
-    if (!id) return;
-    this.api
-      .deletePictureFile(id)
-      .then(() => {
+  // Puts another file under an existing picture (the "From a file" switch of the
+  // editor): the id stays, so the cards and the reference lists that name it need
+  // nothing, and the words of the row stay with the picture.
+  replacePictureFile(id: string, data: string): Promise<Picture | null> {
+    if (!id || !data) return Promise.resolve(null);
+    return this.api
+      .replacePictureFile(id, data)
+      .then((res) => {
+        this.replace(res.picture);
         this.refresh();
         this.refreshCurrentChat();
+        return res.picture;
       })
-      .catch((e) => this.ui.error.set(String((e as Error).message)));
+      .catch((e) => {
+        this.ui.error.set(String((e as Error).message));
+        return null;
+      });
   }
 
   private replace(picture: Picture): void {

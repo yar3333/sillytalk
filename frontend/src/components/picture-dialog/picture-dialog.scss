@@ -1,8 +1,9 @@
 /* The picture editor: the fields of the other edit dialogs (each component
    carries its own small copy — emulated encapsulation), plus the picture
-   preview, the two kind buttons, the ID field with its Rename and the two
-   halves of a removal. One dialog for a picture of a chat line, a picture of
-   the data folder and a picture that does not exist yet. */
+   preview with the Regenerate button under it, the two kind buttons, the ID
+   field with its Rename and the one Delete. The SAME dialog for a picture of a
+   chat line, a picture of the data folder and a picture that does not exist
+   yet. */
 
 /* The dialog measures ITSELF, not the monitor: how wide the window is gets
    decided once, in app.scss (.modal-picture), and all this file needs to know is
@@ -54,13 +55,16 @@ textarea {
   color: #fff;
 }
 /* the generator: the one button of this dialog that costs a minute of GPU work,
-   so it is not the plain Save next to it */
+   so it is not the plain Save next to it. It sits under the picture it would
+   replace, not in the actions bar — on a tall window the bar is off the screen
+   while the picture is not. */
 .btn.draw {
   border-color: var(--accent);
   color: var(--accent, #4f8cff);
+  align-self: flex-start;
 }
-/* the two halves of a removal, each armed by a second click — the same rule the
-   message deletes and the picture browser follow */
+/* the one removal, armed by a second click — the same rule the message deletes
+   follow */
 .btn.danger {
   color: var(--danger, #e55);
   border-color: var(--danger, #e55);
@@ -257,11 +261,6 @@ textarea {
       font-size: 13px;
     }
 
-    select.grow {
-      flex: 1;
-      min-width: 0;
-    }
-
     /* the textarea field: the label above, the field below (full width) */
     &.col {
       flex-direction: column;
@@ -384,12 +383,14 @@ textarea {
     align-items: center;
     gap: 8px;
     flex-wrap: wrap;
+  }
 
-    select.ref-add {
-      flex: 1;
-      min-width: 0;
-      font-size: 12px;
-    }
+  /* a file pick whose input cannot be opened (no chat to file the reference
+     into) says so — the label is the button, so the input's own state is the
+     only one there is */
+  .file-pick:has(input:disabled) {
+    opacity: 0.5;
+    cursor: default;
   }
 
   .dialog-hint {
@@ -398,10 +399,12 @@ textarea {
     line-height: 1.4;
   }
 
-  /* Cancel / Save, pinned to the bottom edge of the scrolling pane: the buttons
+  /* Delete / Save, pinned to the bottom edge of the scrolling pane: the buttons
      are the way out of the edit, so they are never the part that scrolls away
      (the horizontal negative margins cancel the body's padding, so the bar
-     spans the whole width and sits on the modal's edge). */
+     spans the whole width and sits on the modal's edge). There is no Close here
+     — the ✕ of the window is the way out, and a dialog full of what the user
+     typed does not need a second one. */
   .dialog-actions {
     position: sticky;
     bottom: 0;
