@@ -245,11 +245,11 @@ select {
   color: #b9b9cc;
 }
 
-/* the id is the whole path of the file — shown in full, not a tail: the id is
-   where the file lives, what the editor's ID field writes and what the filter
-   matches, so the tile shows all of it and wraps it onto more lines when the tile
-   is narrower than the path (a path breaks at any character, its long middle has
-   no word to break on). The tile's hover hint repeats it for one-line reading. */
+/* The name of the picture inside its folder — the id without the folder the group
+   head already names and without the extension. Shown in full rather than
+   ellipsized: it is what the user named the picture when he added it, and a long
+   one wraps onto more lines (a path breaks at any character, its long middle has
+   no word to break on). The tile's hover hint carries the WHOLE id. */
 .lib-id {
   font-size: 10px;
   font-family: ui-monospace, Consolas, monospace;

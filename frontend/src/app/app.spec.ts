@@ -1764,7 +1764,7 @@ describe('PictureLibrary — the picture grid', () => {
     const { el } = await render();
     expect(tiles(el)).toHaveLength(4);
     const tile = tileOf(el, boat);
-    expect(tile.querySelector('.lib-id')!.textContent).toContain('a-red-boat-1a2b3c.png');
+    expect(tile.querySelector('.lib-id')!.textContent).toContain('a-red-boat-1a2b3c');
     // the words of a picture are NOT printed on a tile: the picture is its own
     // statement and the dialog opened by a click is where its caption and its
     // prompt are read — here they only pushed the id off the card
@@ -1813,10 +1813,16 @@ describe('PictureLibrary — the picture grid', () => {
   it('the tile shows the full id of the picture — the whole path it lives at', async () => {
     const { el } = await render();
     const idLine = tileOf(el, boat).querySelector('.lib-id')!.textContent!.trim();
-    // the whole path, not a tail: the id is where the file lives, what the
-    // editor's ID field writes and what the filter matches, so the tile hides
-    // nothing of it — a long path wraps, it is never cut
-    expect(idLine).toBe(boat);
+    // the name inside its folder, not the path: the head above the group already
+    // names the folder and every id under it starts with exactly that, and the
+    // extension of a picture says nothing the thumbnail does not
+    expect(idLine).toBe('a-red-boat-1a2b3c');
+    expect(idLine).not.toContain('chats/');
+    expect(idLine).not.toContain('.png');
+    // the whole id is not lost — it is the tile's hover hint, which is what the
+    // editor's ID field writes and what the filter matches
+    expect(tileOf(el, boat).getAttribute('title')).toBe(boat);
+    // and a name is never cut: a long one wraps, it is not ellipsized
     expect(idLine).not.toContain('…');
   });
 

@@ -110,12 +110,15 @@ import { chatTitleOf } from '../../services/helpers';
                       </span>
                     }
                   </span>
-                  <!-- The id and nothing else. The description and the prompt are
-                     what the picture's own dialog says — printed here they only
-                     compete with the picture for the eye and push the one fact a
-                     tile cannot be read without (where the file lives) off the
-                     bottom of the card. -->
-                  <span class="lib-id">{{ p.id }}</span>
+                  <!-- The name of the picture inside its folder — without the
+                       folder and without the extension: the head above the group
+                       already says which folder this is, and every id under it
+                       starts with exactly that string, while the extension of a
+                       picture says nothing the thumbnail does not. The description
+                       and the prompt are what the dialog a click opens says, and
+                       the WHOLE id — the path the editor's ID field writes and the
+                       filter matches — stays in the tile's hover hint. -->
+                  <span class="lib-id">{{ shortName(p.id, group.key) }}</span>
                 </button>
               }
             </div>
@@ -235,6 +238,21 @@ export class PictureLibraryComponent {
 
   media(id: string): string {
     return this.api.mediaUrl(id);
+  }
+
+  // The name of a picture inside its own folder: the id with the group's folder
+  // cut off the front and the extension off the end. The folder is not the tile's
+  // to say — the head above the group says it once for all of them, and printing
+  // it again on every card is what pushed the name itself off the tile; the
+  // extension of a picture carries no information a thumbnail does not. The whole
+  // id is not lost: it is the tile's hover hint, what the filter matches and what
+  // the editor's ID field writes.
+  shortName(id: string, groupKey: string): string {
+    const rest = id.startsWith(`${groupKey}/`) ? id.slice(groupKey.length + 1) : id;
+    const dot = rest.lastIndexOf('.');
+    // dot > 0: a name that STARTS with a dot (".hidden.png") keeps it, or the
+    // label would be empty for exactly the files whose name is unusual
+    return dot > 0 ? rest.slice(0, dot) : rest;
   }
 
   copiesFor(p: Picture): number {

@@ -1837,7 +1837,12 @@ that needs the databases resolves them here — the one place allowed to.
   measures ITSELF (`:host { container-type: inline-size }`) and the only number that is duplicated is
   the container query that lets the preview grow once the columns stand side by side — documented as
   the sum of the two flex-bases plus the gap and the padding, and it changes how BIG the picture is,
-  never where anything sits. The preview column is `position: sticky` (the fields are about THIS picture,
+  never where anything sits. There the picture is **twice** the height it gets in the stack (440px
+  against 220px): the wide window is exactly the case with the room for it, the picture being the thing
+  the user judges while he edits the words beside it. That query must stay **below** the plain
+  `.preview img` rule it overrides — both are nested under `.dialog-body`, so they carry the same
+  specificity and the later one wins; above it the query silently does nothing, which is how the wide
+  preview stayed a 220px strip for a whole release. The preview column is `position: sticky` (the fields are about THIS picture,
   so losing it off the top while reading a prompt is what the two columns were made to avoid) and
   `.dialog-actions` is a full-width line of its own outside both, still pinned to the bottom.
   A picture is one of two
@@ -1929,12 +1934,15 @@ that needs the databases resolves them here — the one place allowed to.
   pictures or a chat that happens to be named like one, which is what the prefix right beside it answers.
   A folder nothing names any more (its card was deleted, or the user
   made it himself) keeps its **path** rather than an invented name — the grid never makes up a name for
-  a picture that has none. A tile shows the thumbnail and, under it, **the whole id and nothing else**
-  (`.lib-id`, wrapping onto more lines with `overflow-wrap: anywhere`, because a long path has no word to
-  break on): the id is where the file lives, what the editor's ID field writes and what the filter
-  matches, so it is the one thing a tile cannot be read without — while the description and the prompt are
-  what the dialog a click opens says, and printing them here only put a paragraph under a picture that
-  repeats what the picture shows (the same rule the chat itself follows) and pushed the id off the card.
+  a picture that has none. A tile shows the thumbnail and, under it, **the name of the picture inside
+  its folder and nothing else** (`.lib-id` = the id with the group's folder and the file extension
+  removed, wrapping onto more lines with `overflow-wrap: anywhere` because a long name has no word to
+  break on): the folder is what the head above the group says once for all of them and every id under it
+  starts with exactly that string, an extension says nothing a thumbnail does not, and the description
+  and the prompt are what the dialog a click opens says — printing them here only put a paragraph under
+  a picture that repeats what the picture shows (the same rule the chat itself follows) and pushed the
+  name off the card. The **whole id is the tile's hover hint**, which is also what the filter matches and
+  what the editor's ID field writes.
   What a picture is worth IS written on it, in its top-right corner (`.tile-use`):
   the **"N chat(s)"** count of the lines that show it (`shownIn`), the **"N refs"** of the other pictures
   that name it as their reference (`referencedBy`) and the **"N copies"** of the same bytes at another
@@ -2355,8 +2363,9 @@ that needs the databases resolves them here — the one place allowed to.
   chips on its TOP-RIGHT CORNER (`.tile-use`) — `.use-shown` "N chat(s)" for how many chat lines show it,
   `.use-refs` "N ref(s)" for how many other pictures use it as a reference, `.use-copies` "N copy/copies"
   for the same bytes at another path, each only when non-zero and the whole corner carrying the hover
-  hint that says what each counts — and the ONLY text under the picture is its `.lib-id` line with the
-  WHOLE path: the caption and the prompt belong to the dialog a click opens), and
+  hint that says what each counts — and the ONLY text under the picture is its `.lib-id` line, the name
+  inside its folder (the id without the group's folder and without the extension; the WHOLE id is the
+  tile's `title`), while the caption and the prompt belong to the dialog a click opens), and
   `picture-empty`.
   The entity dialogs: `character-dialog`/`user-dialog`/
   `model-dialog` + `char-name-input`/`user-name-input`/`model-name-input`/`model-id-input` and

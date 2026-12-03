@@ -1215,13 +1215,15 @@ test('UX 20: the picture grid edits a picture through the one dialog', async ({ 
   await expect(page.locator('.lib-group').first().locator('.group-rule')).toBeVisible();
   await page.screenshot({ path: `${SHOTS}/ux-20b-library.png` });
 
-  // The tile of the picture this chat just drew, with its WHOLE id printed on it:
-  // the id is where the file lives, what the editor's ID field writes and what the
-  // filter matches, so the tile hides none of it.
+  // The tile of the picture this chat just drew. Its text is the name INSIDE the
+  // folder — the id without the folder the group head already names and without
+  // the extension — while the whole id is the tile's hover hint (the selector
+  // above reads exactly that attribute, which is the other half of the rule).
   const tileOf = (pictureId: string) => page.locator(`[data-testid=picture-row][title="${pictureId}"]`);
+  const nameOf = (pictureId: string) => pictureId.split('/').pop()!.replace(/\.[^.]+$/, '');
   const before = (await api('/pictures')) as { pictures: Array<{ id: string; exists: boolean }> };
   const id = before.pictures.find((p) => p.exists && p.id.startsWith(`chats/${chatId}/`))!.id;
-  await expect(tileOf(id).locator('.lib-id')).toHaveText(id);
+  await expect(tileOf(id).locator('.lib-id')).toHaveText(nameOf(id));
 
   // A click on the tile opens the picture editor for THAT picture.
   await tileOf(id).click();
@@ -1296,7 +1298,7 @@ test('UX 20: the picture grid edits a picture through the one dialog', async ({ 
   // And the text UNDER the picture is its id alone: the caption and the prompt
   // are what the dialog a click opens says, and printed here they only pushed the
   // one thing a tile cannot be read without — where the file lives — off the card.
-  await expect(tileOf(newId).locator('.lib-id')).toHaveText(newId);
+  await expect(tileOf(newId).locator('.lib-id')).toHaveText(nameOf(newId));
   await expect(tileOf(newId).locator('.tile-name, .tile-desc, .lib-draws')).toHaveCount(0);
 
   // The sort pick: "By ID" orders the grid by the path. The filter narrows it to

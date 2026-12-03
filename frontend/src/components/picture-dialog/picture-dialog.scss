@@ -124,19 +124,6 @@ textarea {
     gap: 12px;
   }
 
-  /* The picture the preview column can really use once it stands beside the
-     fields instead of above them. The condition is the width at which the two
-     columns stop wrapping — 280 + 340 + the 24px gap + the body's 32px of
-     padding — and a container query cannot read the numbers the columns are
-     built from, so this is their sum: change a minimum there, change it here.
-     It only ever changes how big the picture is, never where anything sits, so
-     the two can only disagree about size, not about layout. */
-  @container (min-width: 676px) {
-    .preview img {
-      max-height: 62vh;
-    }
-  }
-
   /* the picture the dialog is about: capped so the fields stay in view */
   .preview {
     /* the ground the usage counts are written on (see .preview-use) */
@@ -151,6 +138,27 @@ textarea {
     border-radius: 8px;
     border: 1px solid var(--border);
     background: rgba(0, 0, 0, 0.3);
+  }
+
+  /* The picture the preview column can really use once it stands beside the
+     fields instead of above them: TWICE the height of the stacked one, because
+     the wide window is exactly the case that has the room for it — the picture is
+     the thing the user is judging while he edits the words next to it, and a 220px
+     strip in the middle of a 1040px dialog wasted the point of the two columns.
+     The condition is the width at which the two columns stop wrapping — 280 + 340
+     + the 24px gap + the body's 32px of padding — and a container query cannot
+     read the numbers the columns are built from, so this is their sum: change a
+     minimum there, change it here. It only ever changes how big the picture is,
+     never where anything sits, so the two can only disagree about size, not about
+     layout.
+     ORDER MATTERS: this rule and the plain `.preview img` above compile to the
+     same specificity (both are nested under `.dialog-body`), so the one that wins
+     is the one that comes LAST — keep the query below the rule it overrides, or it
+     silently does nothing. */
+  @container (min-width: 676px) {
+    .preview img {
+      max-height: 440px;
+    }
   }
 
   /* How much this picture is used, on its own corner — the same chips the tile of
