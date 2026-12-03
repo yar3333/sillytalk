@@ -1147,6 +1147,34 @@ describe("requestUserTurnImage (the picture of the user's turn)", () => {
     });
   });
 
+  it("a plan that answers late leaves the words the user wrote in the card alone", async () => {
+    // The ✎ of a card is open the whole time its picture is being planned, and
+    // the picture dialog is where the user writes the final words of his own
+    // picture. A plan that comes back afterwards must not restore the sentence
+    // it invented — the row is what the next redraw and every reader reads.
+    const chat = newChat();
+    const g = gate();
+    textGeneration.stageOneGate = g.promise; // stage one "thinks"
+    const made = reply.requestUserTurnImage(chat.id);
+    await tick();
+    const card = made!.messages[1];
+    reply.editPicture(made!, card, card.images[0], {
+      description: "the caption the user wrote",
+      prompt: "the prompt the user wrote",
+      kind: "generated",
+    });
+    g.release();
+    await flushJobs();
+
+    const saved = chats.get(chat.id)!.messages[1];
+    const id = saved.images[0];
+    expect(saved.pictures?.[id]?.description).toBe("the caption the user wrote");
+    expect(saved.pictures?.[id]?.generation?.prompt).toBe("the prompt the user wrote");
+    expect(rowOf(id).prompt).toBe("the prompt the user wrote");
+    // the rest of what the plan owns did arrive
+    expect(rowOf(id).source).toBe("auto");
+  });
+
   it("the card being filled is not offered to the model as its own reference", async () => {
     const chat = newChat();
     reply.requestUserTurnImage(chat.id);
@@ -1657,6 +1685,23 @@ describe("editPicture", () => {
     const fresh = reply.editPicture(chat, message, image, { refs: [first, second] })!;
     const msg = fresh.messages.find((m) => m.id === message.id)!;
     expect(msg.pictures?.[image]?.generation?.prompt).toBe("the cup from <image2>");
+  });
+
+  it("keeps the shape the editor chose — a redraw reads it out of the row", () => {
+    // The shape is the picture's own, so the dialog's pick belongs to the row:
+    // without it the ↻ of this picture falls back to square.
+    const { chat, message, image } = chatWithCard({ prompt: "a red fox" });
+    const fresh = reply.editPicture(chat, message, image, {
+      kind: "generated",
+      prompt: "a red fox at dawn",
+      orientation: "portrait",
+    })!;
+    const msg = fresh.messages.find((m) => m.id === message.id)!;
+    expect(msg.pictures?.[image]?.generation?.orientation).toBe("portrait");
+    expect(rowOf(image).orientation).toBe("portrait");
+    // the row is the only source, so the shape survives a fresh read of the chat
+    const reread = chats.get(chat.id)!.messages.find((m) => m.id === message.id)!;
+    expect(reread.pictures?.[image]?.generation?.orientation).toBe("portrait");
   });
 
   it("edits the description alone, leaving the prompt as it was", () => {

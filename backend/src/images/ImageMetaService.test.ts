@@ -2,6 +2,7 @@
 import os from "os";
 import path from "path";
 import { createHash } from "crypto";
+import { DatabaseSync } from "node:sqlite";
 import { ImageMetaService } from "./ImageMetaService";
 import { PathHelper } from "../shared/PathHelper";
 
@@ -58,6 +59,48 @@ describe("reading and writing a row", () => {
     });
     // the id IS the relative path, so any reader that has the path has the row
     expect(meta.getMany([id]).get(id)?.prompt).toBe("a red boat at dusk");
+  });
+
+  it("the shape a picture was drawn in rides in the row and survives a re-read", () => {
+    // A regeneration reads the shape from the row, so a picture drawn as a
+    // portrait must not come back square because the row never kept the shape.
+    const id = picture("chats/c1/files/a-fox-1a2b3c.png");
+    meta.set(id, { description: "a fox", orientation: "portrait" });
+    expect(meta.get(id)).toMatchObject({ orientation: "portrait" });
+    meta.set(id, { orientation: "landscape" });
+    expect(meta.get(id)?.orientation).toBe("landscape");
+    // what is not one of the three shapes is no shape at all
+    meta.set(id, { orientation: " sideways " as never });
+    expect(meta.get(id)?.orientation).toBeUndefined();
+  });
+
+  it("a database written before the shape existed gets the column and keeps its rows", () => {
+    // Closing is final, so the old-shape table is built by hand in a fresh file.
+    const oldRoot = fs.mkdtempSync(path.join(os.tmpdir(), "sillytalk-images-old-"));
+    const file = path.join(oldRoot, "images.db");
+    const old = new DatabaseSync(file);
+    old.exec(`CREATE TABLE images (
+        id TEXT PRIMARY KEY, name TEXT, description TEXT, prompt TEXT,
+        negative_prompt TEXT, refs TEXT, source TEXT, generator TEXT, model TEXT,
+        width INTEGER, height INTEGER, steps INTEGER, created_at TEXT,
+        updated_at TEXT, file_size INTEGER, file_mtime INTEGER, file_hash TEXT
+      );`);
+    old
+      .prepare("INSERT INTO images (id, description, created_at, updated_at) VALUES (?, ?, ?, ?)")
+      .run("characters/alice/photo1.jpg", "a woman with red hair", "2026-01-01T00:00:00.000Z", "2026-01-01T00:00:00.000Z");
+    old.close();
+
+    const migrated = new ImageMetaService(() => oldRoot);
+    expect(migrated.get("characters/alice/photo1.jpg")).toMatchObject({
+      description: "a woman with red hair",
+    });
+    migrated.set("characters/alice/photo1.jpg", { orientation: "square" });
+    expect(migrated.get("characters/alice/photo1.jpg")).toMatchObject({
+      description: "a woman with red hair",
+      orientation: "square",
+    });
+    migrated.close();
+    fs.rmSync(oldRoot, { recursive: true, force: true });
   });
 
   it("merges a write into what the row already said", () => {

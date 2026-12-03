@@ -520,7 +520,7 @@ export class ReplyService {
         orientation: done.orientation,
         createdAt: new Date().toISOString(),
       };
-      this.chats.writeImageMeta(id, request, generation);
+      this.writePlanMeta(id, request, generation);
       this.startChatImageJob(
         id,
         done.prompt,
@@ -607,8 +607,10 @@ export class ReplyService {
       // The idea goes onto the card before the drawing exists: the caption is the
       // picture's row, so the user reads what the picture is going to be while it
       // is still only a placeholder.
-      this.chats.writeImageMeta(placeholder, description);
-      this.chats.setMessageText(chatId, messageId, description);
+      this.writePlanMeta(placeholder, description);
+      // The words of a neutral card ARE its caption, so the line mirrors the row
+      // as it stands now — which is the user's sentence if he fixed it meanwhile.
+      this.chats.setMessageText(chatId, messageId, this.captionOf(placeholder) ?? description);
       const plan = await this.textGeneration.composeImagePromptFromDescription(model, {
         description,
         context: this.conversationBrief(chat, messageId),
@@ -644,8 +646,8 @@ export class ReplyService {
       // The caption of the finished picture is the stage-one sentence (the plan
       // of a description answers no description of its own — the sentence it was
       // handed is the caption).
-      this.chats.writeImageMeta(id, description, generation);
-      this.chats.setMessageText(chatId, messageId, description);
+      this.writePlanMeta(id, description, generation);
+      this.chats.setMessageText(chatId, messageId, this.captionOf(id) ?? description);
       this.startChatImageJob(
         id,
         done.prompt,
@@ -1273,6 +1275,42 @@ export class ReplyService {
   // prompt count, so a reordered set is a changed one.
   private static sameRefs(a: string[], b: string[]): boolean {
     return a.length === b.length && a.every((id, i) => b[i] === id);
+  }
+
+  // What the row of a picture currently says it shows — "" when it says nothing.
+  private captionOf(id: string): string {
+    const row = this.imageMeta.get(id);
+    return typeof row?.description === "string" ? row.description : "";
+  }
+
+  // What a background plan decided about a picture, filed into its row.
+  //
+  // A card can be edited while its picture is still being planned or drawn — the
+  // ✎ of the row is open the whole time — and the picture dialog is where the
+  // user writes the final words of his own picture. So when the row already
+  // says something else about its caption, its prompt or its references, that
+  // newer sentence of his is what stays: the row is what the next redraw and
+  // every reader of the line read. What the plan owns anyway is the shape and
+  // the rest of the generation block.
+  private writePlanMeta(
+    id: string,
+    description: string | undefined,
+    generation?: ImageGenerationData,
+  ): void {
+    const row = this.imageMeta.get(id);
+    if (row) {
+      const written = typeof row.description === "string" ? row.description.trim() : "";
+      if (written && written !== (description ?? "").trim()) description = written;
+      if (generation) {
+        const kept: ImageGenerationData = { ...generation };
+        const rowPrompt = typeof row.prompt === "string" ? row.prompt : undefined;
+        if (rowPrompt !== undefined && rowPrompt !== kept.prompt) kept.prompt = rowPrompt;
+        const rowRefs = ImageMetaService.listField(row, "refs");
+        if (rowRefs.length > 0 && !ReplyService.sameRefs(rowRefs, kept.refs ?? [])) kept.refs = rowRefs;
+        generation = kept;
+      }
+    }
+    this.chats.writeImageMeta(id, description, generation);
   }
 
   // ---- the LLM helpers of the picture editor ----

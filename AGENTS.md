@@ -1289,7 +1289,10 @@ override the individual folders; `SILLYTALK_LISTEN` overrides the listen address
   The job writes to a temp file (a dot-file next to the target, so the rename stays atomic) and
   renames it to the reserved id only on success (so a name is never
   left with a partial image), then merges the generation data into the picture's row (a description
-  written while the job ran survives); the jobs of one
+  written while the job ran survives, and so do the **prompt and the reference set** the user changed
+  in his picture dialog meanwhile: when the row already names another prompt or another set, the run
+  was started with the older words and does not write them back — it still records itself, the
+  generator, the model, the shape and the file facts); the jobs of one
   server are **queued** (one run at a time — the GPU must not be hit
   concurrently; the queue is the driver's `queueKey`, so two ComfyUI generators of one URL take
   turns) while jobs of different servers run in parallel. The registry is keyed by the

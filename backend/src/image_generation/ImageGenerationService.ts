@@ -267,13 +267,31 @@ export class ImageGenerationService {
         // of the file go in at the same moment, so a rename of this picture
         // outside the app is recognisable and the de-dup sees it without a disk
         // sync in between.
+        //
+        // The same goes for the words of the picture the user edits: when the
+        // row now says something else about the prompt or the references than
+        // this run was started with, the user changed them in the picture
+        // dialog while the drawing was in flight, and his newer sentence wins —
+        // the row is what the next redraw reads. (The run itself already
+        // happened with the older text; what still belongs to it is the
+        // generator, the size and the shape.)
+        const row = this.imageMeta.get(id);
+        const rowPrompt = row && typeof row.prompt === "string" ? row.prompt : undefined;
+        const rowRefs = row ? ImageMetaService.listField(row, "refs") : [];
+        // Only a value the row really holds can disagree with this run: a row
+        // that says nothing yet is simply waiting for what the run will write.
+        const edited =
+          row !== null &&
+          meta !== undefined &&
+          ((rowPrompt !== undefined && rowPrompt !== meta.prompt) ||
+            (rowRefs.length > 0 && !ImageGenerationService.sameRefs(rowRefs, meta.refs ?? [])));
         this.imageMeta.set(id, {
           ...(FileFacts.of(target) ?? {}),
           ...(meta
             ? {
-                prompt: meta.prompt,
-                negativePrompt: meta.negativePrompt,
-                refs: meta.refs,
+                ...(edited
+                  ? {}
+                  : { prompt: meta.prompt, negativePrompt: meta.negativePrompt, refs: meta.refs }),
                 source: meta.source,
                 model: meta.model,
                 width: meta.width,
@@ -399,6 +417,12 @@ export class ImageGenerationService {
       if (resolved && fs.existsSync(resolved)) taken.push({ from: index + 1, path: resolved });
     });
     return taken;
+  }
+
+  // The same reference list in the same order. The order is what the <imageN>
+  // tags of a prompt count, so a reordered set is a different one.
+  private static sameRefs(a: string[], b: string[]): boolean {
+    return a.length === b.length && a.every((id, i) => b[i] === id);
   }
 
   // enabled defaults to true — a generator without the field is on.

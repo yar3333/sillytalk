@@ -647,6 +647,38 @@ describe("background image jobs", () => {
     expect(fs.existsSync(path.join(PathHelper.configDir(), "..", "escaped.png"))).toBe(false);
   });
 
+  it("a finished job does not write back words the user changed while it drew", async () => {
+    // The picture dialog is open on a pending card, and its Save is the newer
+    // word about the picture: the row is what the next redraw reads, so the run
+    // that was already on its way with the older sentence must not restore it.
+    // What the run still owns is the fact of itself — the generator, the model,
+    // the shape — and the caption nobody touched.
+    await images.refreshAvailableGenerators([comfyGen(comfy)]);
+    const name = "job-edited-midflight.png";
+    const id = imageId(jobChatId, name);
+    imageMeta.set(id, { description: "the caption of the card", prompt: "the prompt the plan wrote" });
+    const job = images.startImageJob({
+      id,
+      prompt: "the prompt the plan wrote",
+      refs: [],
+      orientation: "portrait",
+      meta: { prompt: "the prompt the plan wrote", refs: [], source: "auto", model: "m1" },
+    });
+    // The driver polls the mock server two seconds after the run starts, so this
+    // write lands while the drawing is really still in flight.
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    imageMeta.set(id, { prompt: "the prompt the user wrote", refs: ["characters/alice/photo1.jpg"] });
+    const r = await job.result;
+    expect(r.status).toBe("ok");
+    const row = imageMeta.get(id)!;
+    expect(row.prompt).toBe("the prompt the user wrote");
+    expect(row.refs).toEqual(["characters/alice/photo1.jpg"]);
+    expect(row.description).toBe("the caption of the card");
+    expect(row.orientation).toBe("portrait");
+    expect(row.source).toBe("auto");
+    expect(row.generator).toBeTruthy();
+  }, 30000);
+
   it("a failed generation leaves the row of the old picture alone", async () => {
     await images.refreshAvailableGenerators([comfyGen(comfy)]);
     const name = "job-fail-old-picture.png";

@@ -862,6 +862,9 @@ export class ChatsService {
     keep("source", "source");
     keep("generator", "generator");
     keep("model", "model");
+    // The shape is the picture's own, chosen by the plan and corrected in the
+    // picture dialog — a redraw reads it from the row, so it has to live there.
+    keep("orientation", "orientation");
     meta.refs = generation.refs && generation.refs.length > 0 ? generation.refs : undefined;
     if (generation.width !== undefined) meta.width = generation.width;
     if (generation.height !== undefined) meta.height = generation.height;
@@ -901,7 +904,7 @@ export class ChatsService {
     if (description) facts.description = description;
     const generation: ImageGenerationData = {};
     let has = false;
-    for (const key of ["prompt", "negativePrompt", "source", "generator", "model"] as const) {
+    for (const key of ["prompt", "negativePrompt", "source", "generator", "model", "orientation"] as const) {
       if (meta[key] !== undefined) {
         Object.assign(generation, { [key]: meta[key] });
         has = true;

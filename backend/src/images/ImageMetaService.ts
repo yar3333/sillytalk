@@ -22,6 +22,7 @@ const COLUMNS = [
   "source",
   "generator",
   "model",
+  "orientation",
   "width",
   "height",
   "steps",
@@ -46,6 +47,7 @@ const FIELD_TO_COLUMN: Record<string, Column> = {
   source: "source",
   generator: "generator",
   model: "model",
+  orientation: "orientation",
   width: "width",
   height: "height",
   steps: "steps",
@@ -107,6 +109,7 @@ export class ImageMetaService {
         source          TEXT,
         generator       TEXT,
         model           TEXT,
+        orientation     TEXT,
         width           INTEGER,
         height          INTEGER,
         steps           INTEGER,
@@ -117,13 +120,14 @@ export class ImageMetaService {
         file_hash       TEXT
       );
     `);
-    // A database written before the file facts existed gets the columns added;
-    // a database created now already has them, and the check keeps the ALTER
-    // from erroring on every start.
+    // A database written before these columns existed gets them added; a
+    // database created now already has them, and the check keeps the ALTER
+    // from erroring on every start. The orientation column came last: a row
+    // of an older table simply has none, which means "drawn square".
     const have = new Set(
       (db.prepare(`PRAGMA table_info(images)`).all() as Array<{ name: string }>).map((c) => c.name),
     );
-    for (const column of ["file_size", "file_mtime", "file_hash"] as const) {
+    for (const column of ["orientation", "file_size", "file_mtime", "file_hash"] as const) {
       if (!have.has(column)) db.exec(`ALTER TABLE images ADD COLUMN ${column}`);
     }
     this.dbRef = db;
@@ -370,6 +374,8 @@ export class ImageMetaService {
       (meta as Record<string, unknown>)[field] = value;
     }
     if (meta.source !== "upload" && meta.source !== "manual" && meta.source !== "auto") delete meta.source;
+    const shape = meta.orientation;
+    if (shape !== "square" && shape !== "portrait" && shape !== "landscape") delete meta.orientation;
     return meta;
   }
 
