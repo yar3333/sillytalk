@@ -1,6 +1,9 @@
 /* The picture editor: the fields of the other edit dialogs (each component
    carries its own small copy — emulated encapsulation), plus the picture
-   preview and the two kind buttons. */
+   preview, the two kind buttons, the ID field with its Rename and the two
+   halves of a removal. One dialog for a picture of a chat line, a picture of
+   the data folder and a picture that does not exist yet. */
+input[type='text'],
 select,
 textarea {
   background: var(--panel-2);
@@ -42,6 +45,29 @@ textarea {
   border-color: var(--accent);
   color: #fff;
 }
+/* the generator: the one button of this dialog that costs a minute of GPU work,
+   so it is not the plain Save next to it */
+.btn.draw {
+  border-color: var(--accent);
+  color: var(--accent, #4f8cff);
+}
+/* the two halves of a removal, each armed by a second click — the same rule the
+   message deletes and the picture browser follow */
+.btn.danger {
+  color: var(--danger, #e55);
+  border-color: var(--danger, #e55);
+
+  &:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--danger, #e55) 14%, transparent);
+    border-color: var(--danger, #e55);
+  }
+
+  &.armed {
+    background: var(--danger, #e55);
+    border-color: var(--danger, #e55);
+    color: #fff;
+  }
+}
 
 .dialog-body {
   display: flex;
@@ -68,6 +94,21 @@ textarea {
     border-radius: 8px;
     border: 1px solid var(--border);
     background: rgba(0, 0, 0, 0.3);
+  }
+
+  /* no picture to show: the record of one whose file is gone, or a new one that
+     has no bytes yet */
+  .preview-gone {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 80px;
+    padding: 10px;
+    text-align: center;
+    border: 1px dashed var(--border);
+    border-radius: 8px;
+    color: var(--muted);
+    font-size: 13px;
   }
 
   /* the kind pick: two exclusive buttons */
@@ -110,7 +151,7 @@ textarea {
 
     span {
       width: 110px;
-      color: var(--fg-dim, #aaa);
+      color: var(--muted);
       font-size: 13px;
     }
 
@@ -133,7 +174,46 @@ textarea {
         resize: vertical;
         font: inherit;
       }
+
+      input[type='text'] {
+        width: 100%;
+        min-width: 0;
+        font-family: ui-monospace, Consolas, monospace;
+        font-size: 12px;
+      }
     }
+  }
+
+  /* the ID field with its Rename button beside it — a rename is the field's own
+     action, not a Save, so it sits where the name is written, not at the bottom
+     of the dialog */
+  .id-row {
+    display: flex;
+    gap: 8px;
+    align-items: stretch;
+
+    input[type='text'] {
+      flex: 1 1 auto;
+    }
+
+    .btn {
+      flex: 0 0 auto;
+      align-self: auto;
+    }
+  }
+
+  /* how many pictures use this one as a reference — the number the server counts
+     on every read; it is what tells the user whether a rename has followers */
+  .used-by {
+    margin-top: 5px;
+    color: #9a9;
+  }
+
+  /* what a record without a file is: a picture waiting for its generator, or one
+     whose file the user removed and whose words can still be handed to another */
+  .orphan {
+    margin-top: 5px;
+    color: #9a9;
   }
 
   /* the small LLM buttons under a field */
@@ -188,7 +268,7 @@ textarea {
     .ref-x {
       background: transparent;
       border: none;
-      color: var(--fg-dim, #999);
+      color: var(--muted);
       cursor: pointer;
       padding: 0 2px;
       font-size: 12px;
@@ -200,7 +280,7 @@ textarea {
   }
 
   .refs-none {
-    color: var(--fg-dim, #888);
+    color: var(--muted);
     font-size: 12px;
   }
 
@@ -218,7 +298,7 @@ textarea {
   }
 
   .dialog-hint {
-    color: var(--fg-dim, #888);
+    color: var(--muted);
     font-size: 12px;
     line-height: 1.4;
   }

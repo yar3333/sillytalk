@@ -81,10 +81,19 @@ container.register(
     ),
 );
 // The picture browser sits above the table and the chat store: renaming a file
-// is nothing a picture of one chat can do on its own.
+// is nothing a picture of one chat can do on its own. It sits above the
+// generator too — the browser is where a picture that belongs to no card is
+// created and where one is drawn again from its own prompt.
 container.register(
   DI_PICTURE_LIBRARY_SERVICE,
-  (c) => new PictureLibraryService(c.resolve(DI_IMAGE_META_SERVICE), c.resolve(DI_CHATS_SERVICE)),
+  (c) =>
+    new PictureLibraryService(
+      c.resolve(DI_IMAGE_META_SERVICE),
+      c.resolve(DI_CHATS_SERVICE),
+      c.resolve(DI_IMAGE_GENERATION_SERVICE),
+      c.resolve(DI_TEXT_GENERATION_SERVICE),
+      c.resolve(DI_CONFIGURATION_SERVICE),
+    ),
 );
 // Renaming a character or a persona renames its row in the catalogs table and
 // with it the folder of its pictures — and the id is written into the chats,

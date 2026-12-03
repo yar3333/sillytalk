@@ -575,16 +575,49 @@ export class ApiService {
   }
 
   // Edits what the images table says about a picture, wherever it came from:
-  // the description, the prompt and its references. A card of
-  // any chat that shows this picture reads the change on its next poll, because
-  // the card is the row.
+  // the description, the prompt, its references and its shape; `kind` says what
+  // the picture IS — "generated" keeps the generation block, "file" drops it (a
+  // plain file has nothing to be redrawn from). A card of any chat that shows
+  // this picture reads the change on its next poll, because the card is the row.
   editPicture(
     id: string,
-    patch: { description?: string; prompt?: string; refs?: string[] },
+    patch: {
+      description?: string;
+      prompt?: string;
+      refs?: string[];
+      orientation?: ComfyUiOrientation;
+      kind?: 'generated' | 'file';
+    },
   ): Promise<{ picture: Picture }> {
     return this.req<{ picture: Picture }>('/pictures', {
       method: 'PATCH',
       body: JSON.stringify({ id, ...patch }),
+    });
+  }
+
+  // Brings a picture into the data folder from the browser: the path it should
+  // live at, the file of it (optional — a picture can be created as the record of
+  // a draw that has not happened yet) and the words it carries. The answer is the
+  // new row, so the dialog can go on editing the picture it just made.
+  createPicture(body: {
+    id: string;
+    data?: string;
+    description?: string;
+    prompt?: string;
+    refs?: string[];
+    orientation?: ComfyUiOrientation;
+  }): Promise<{ picture: Picture }> {
+    return this.req<{ picture: Picture }>('/pictures', { method: 'POST', body: JSON.stringify(body) });
+  }
+
+  // Draws one picture again from its own prompt, with no chat behind it. This
+  // request waits for the generator (a picture of a chat is drawn in the
+  // background because the dialogue must not stop; here the user is looking at
+  // this one picture, and the answer can then carry the reason a draw failed).
+  regeneratePicture(id: string, prompt?: string): Promise<{ picture: Picture }> {
+    return this.req<{ picture: Picture }>('/pictures/regenerate', {
+      method: 'POST',
+      body: JSON.stringify({ id, ...(prompt !== undefined ? { prompt } : {}) }),
     });
   }
 

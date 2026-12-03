@@ -1,16 +1,18 @@
-import { Injectable, computed, inject, signal } from '@angular/core';
-import { ApiService, Picture } from './api';
+import { Injectable, inject, signal } from '@angular/core';
+import { ApiService, ComfyUiOrientation, Picture } from './api';
 import { ChatStore } from './chat-store';
 import { UiStore } from './ui-store';
 
 // The picture browser: every picture of the data folder with what the images
 // table says about it, wherever it came from — a chat card, a character's photo,
-// a file dropped into a folder. It is the one place a picture is edited outside
-// a conversation, and the reason the table can be the only source: an edit here
-// is the edit a chat card shows.
+// a file dropped into a folder. It is the one place a picture is edited outside a
+// conversation, and the reason the table can be the only source: an edit here is
+// the edit a chat card shows.
 //
-// The store holds the catalog and the selection; the dialog's form fields are
-// local to its component (like every other dialog here).
+// The store holds the catalog and the calls that change it; the grid and the
+// editor of one picture are components (the editor is the SAME dialog a chat row
+// opens — see PictureDialog, which is told which picture it means by
+// ImageStore.pictureEdit).
 @Injectable({ providedIn: 'root' })
 export class PictureLibraryStore {
   private readonly api = inject(ApiService);
@@ -20,81 +22,49 @@ export class PictureLibraryStore {
   readonly open = signal(false);
   readonly pictures = signal<Picture[]>([]);
   readonly loading = signal(false);
-  readonly selectedId = signal('');
-  readonly selected = computed<Picture | null>(
-    () => this.pictures().find((p) => p.id === this.selectedId()) ?? null,
-  );
-
-  // Closing the browser drops the editor's form, and the form is local to the
-  // component (like every dialog's) — so the component reports whether it holds
-  // an edit that is not on the server yet: a caption typed but not saved is not
-  // the ✕'s to throw away either. `closeBlocked` is that refusal, which the
-  // dialog shows itself — the ✕ lives in the shell's header, far from the
-  // fields, so a click that landed on nothing would read as a broken button.
-  readonly dirty = signal(false);
-  readonly closeBlocked = signal(false);
-  private closeBlockedTimer: ReturnType<typeof setTimeout> | null = null;
 
   openLibrary(): void {
-    this.dirty.set(false);
-    this.clearCloseBlocked();
     this.open.set(true);
     this.refresh();
   }
 
   close(): void {
-    if (this.dirty()) {
-      this.closeBlocked.set(true);
-      if (this.closeBlockedTimer) clearTimeout(this.closeBlockedTimer);
-      this.closeBlockedTimer = setTimeout(() => {
-        this.closeBlocked.set(false);
-        this.closeBlockedTimer = null;
-      }, 2500);
-      return;
-    }
-    this.clearCloseBlocked();
     this.open.set(false);
   }
 
-  private clearCloseBlocked(): void {
-    if (this.closeBlockedTimer) {
-      clearTimeout(this.closeBlockedTimer);
-      this.closeBlockedTimer = null;
-    }
-    this.closeBlocked.set(false);
+  // The row of one picture as the catalog currently holds it (the editor reads
+  // its fields from here; a picture the catalog has not seen gives null).
+  find(id: string): Picture | null {
+    return this.pictures().find((p) => p.id === id) ?? null;
   }
 
-  // Re-reads the catalog, keeping the selection when its picture is still there
-  // (a rename and a generation both change what the folder holds).
+  // Re-reads the catalog. The editor of one picture is not tied to a selection,
+  // so nothing has to be kept across the read — a rename, a create and a draw all
+  // change what the folder holds, and the grid simply shows the new list.
   refresh(): void {
     this.loading.set(true);
     this.api
       .listPictures()
-      .then((res) => {
-        this.pictures.set(res.pictures);
-        if (!res.pictures.some((p) => p.id === this.selectedId())) {
-          this.selectedId.set(res.pictures[0]?.id ?? '');
-        }
-      })
+      .then((res) => this.pictures.set(res.pictures))
       .catch((e) => this.ui.error.set(String((e as Error).message)))
       .finally(() => this.loading.set(false));
   }
 
-  select(id: string): void {
-    this.selectedId.set(id);
-  }
-
-  // Writes the description / prompt / references of the selected picture. The
-  // row is the card, so the chat that shows this picture is re-read after the
-  // save — the caption changes under the user without a reload. The answer is
-  // the row as the server now holds it (null when the save failed and the
-  // banner says why), which is what the editor takes as its clean state.
-  savePicture(patch: {
-    description: string;
-    prompt: string;
-    refs: string[];
-  }): Promise<Picture | null> {
-    const id = this.selectedId();
+  // Writes the description / prompt / references / shape of one picture. The row
+  // IS the card, so the chat that shows this picture is re-read after the save —
+  // the caption changes under the user without a reload. The answer is the row as
+  // the server now holds it (null when the save failed and the banner says why),
+  // which is what the editor takes as its clean state.
+  savePicture(
+    id: string,
+    patch: {
+      description: string;
+      prompt: string;
+      refs: string[];
+      orientation?: ComfyUiOrientation;
+      kind?: 'generated' | 'file';
+    },
+  ): Promise<Picture | null> {
     if (!id) return Promise.resolve(null);
     return this.api
       .editPicture(id, patch)
@@ -109,20 +79,63 @@ export class PictureLibraryStore {
       });
   }
 
-  // Renames the selected picture: a file move on the server, with the chat cards
-  // and the stored reference lists following the new path — which is why the
-  // catalog is re-read rather than patched (every neighbouring id may have
-  // changed shape and the renamed picture is a new id). A record whose file is
-  // gone renames too: it moves the record, or attaches it to a file that already
-  // lives at the new id. The answer is the moved picture (null when nothing was
-  // asked or the server refused it — the refusal is the banner).
-  renamePicture(newId: string): Promise<Picture | null> {
-    const id = this.selectedId();
+  // Brings a picture into the data folder. The answer is the new row, and the
+  // dialog that created the picture goes on editing it (its Cancel is over — the
+  // picture exists now), so the caller gets the row back.
+  createPicture(body: {
+    id: string;
+    data?: string;
+    description?: string;
+    prompt?: string;
+    refs?: string[];
+    orientation?: ComfyUiOrientation;
+  }): Promise<Picture | null> {
+    return this.api
+      .createPicture(body)
+      .then((res) => {
+        this.refresh();
+        this.refreshCurrentChat();
+        return res.picture;
+      })
+      .catch((e) => {
+        this.ui.error.set(String((e as Error).message));
+        return null;
+      });
+  }
+
+  // Draws one picture again from the prompt the editor is holding. The call waits
+  // for the generator, so the dialog can say "Drawing…" and show the reason when
+  // the draw did not happen; the catalog is read again either way, because the
+  // file under the picture changed (or did not, which is the other answer).
+  regeneratePicture(id: string, prompt: string): Promise<Picture | null> {
+    if (!id) return Promise.resolve(null);
+    return this.api
+      .regeneratePicture(id, prompt)
+      .then((res) => {
+        this.replace(res.picture);
+        this.refresh();
+        this.refreshCurrentChat();
+        return res.picture;
+      })
+      .catch((e) => {
+        this.ui.error.set(String((e as Error).message));
+        this.refresh();
+        return null;
+      });
+  }
+
+  // Renames a picture: a file move on the server, with the chat cards and the
+  // stored reference lists following the new path — which is why the catalog is
+  // re-read rather than patched (every neighbouring id may have changed shape and
+  // the renamed picture is a new id). A record whose file is gone renames too: it
+  // moves the record, or attaches it to a file that already lives at the new id.
+  // The answer is the moved picture (null when nothing was asked or the server
+  // refused it — the refusal is the banner).
+  renamePicture(id: string, newId: string): Promise<Picture | null> {
     if (!id || !newId.trim() || newId === id) return Promise.resolve(null);
     return this.api
       .renamePicture(id, newId.trim())
       .then((res) => {
-        this.selectedId.set(res.picture.id);
         this.refresh();
         this.refreshCurrentChat();
         return res.picture;
@@ -137,29 +150,26 @@ export class PictureLibraryStore {
   // left of a picture the user removed outside the app, and the browser is the
   // only place it can be cleared. The server refuses a picture whose file still
   // exists (the app does not delete pictures), so the refusal is the banner.
-  forgetPicture(): void {
-    const id = this.selectedId();
-    if (!id) return;
-    const known = this.pictures();
-    this.api
+  forgetPicture(id: string): Promise<boolean> {
+    if (!id) return Promise.resolve(false);
+    return this.api
       .forgetPicture(id)
       .then(() => {
-        // The selection moves on to the next picture the list still has.
-        const rest = known.filter((p) => p.id !== id);
-        this.selectedId.set(rest[0]?.id ?? '');
         this.refresh();
+        return true;
       })
-      .catch((e) => this.ui.error.set(String((e as Error).message)));
+      .catch((e) => {
+        this.ui.error.set(String((e as Error).message));
+        return false;
+      });
   }
 
-  // Removes the FILE of the selected picture and keeps its record — the words of
-  // a picture can be worth more than its pixels, and this is how a user throws
-  // the file away without losing them: the row stays (the browser shows it as the
-  // orphan it now is), the description and prompt stay editable, and Rename can
-  // point them at another file later. The selection stays on the picture the user
-  // was working with; only the bytes under that path are gone.
-  deletePictureFile(): void {
-    const id = this.selectedId();
+  // Removes the FILE of one picture and keeps its record — the words of a picture
+  // can be worth more than its pixels, and this is how a user throws the file
+  // away without losing them: the row stays (the grid shows it as the orphan it
+  // now is), the description and prompt stay editable, and Rename can point them
+  // at another file later.
+  deletePictureFile(id: string): void {
     if (!id) return;
     this.api
       .deletePictureFile(id)

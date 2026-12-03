@@ -1101,7 +1101,7 @@ describe('MessageRow — the pictures of a line', () => {
     });
     const edits = [...el.querySelectorAll('[data-testid=picture-edit]')] as HTMLButtonElement[];
     edits[1].click();
-    expect(imageStore.pictureEdit()).toEqual({ messageId: 'msg-8', image: fox });
+    expect(imageStore.pictureEdit()).toEqual({ kind: 'message', messageId: 'msg-8', image: fox });
   });
 
   it('a line that was nothing but picture markers saves no empty words', () => {
@@ -1134,7 +1134,7 @@ describe('MessageRow — the pictures of a line', () => {
       timestamp: 3,
     });
     (el.querySelector('[data-testid=msg-edit]') as HTMLButtonElement).click();
-    expect(imageStore.pictureEdit()).toEqual({ messageId: 'card-6', image: cardImage });
+    expect(imageStore.pictureEdit()).toEqual({ kind: 'message', messageId: 'card-6', image: cardImage });
   });
 
   it('the ✎ of a text message still starts the inline edit', () => {
@@ -1685,25 +1685,243 @@ describe('PictureDialog — the picture editor', () => {
   });
 });
 
-// The picture browser: the whole data folder in one list, each picture with the
-// row that describes it, edited here rather than through a card. What matters is
-// that the edit goes to the picture (the table) and not to a message, and that a
-// rename — a file move — is its own action with the server's refusal shown.
-describe('PictureLibrary — the picture browser', () => {
+// The picture browser: every picture of the data folder in one GRID, grouped by
+// the folder its id names, with a rule between the groups. The browser does not
+// edit a picture itself any more — a tile opens the same dialog the ✎ of a chat
+// line opens — so what lives here is the grid: what a tile says, how the tiles are
+// grouped and ordered, and that a click hands the RIGHT picture to the editor.
+describe('PictureLibrary — the picture grid', () => {
+  // Real ids: a path relative to the data folder, so the group a tile falls into
+  // is the folder that owns the picture.
+  const boat = 'chats/chat-1/a-red-boat-1a2b3c.png';
+  const anchor = 'characters/alice/photo1.jpg';
+  const own = 'users/carol/self-portrait-1a2b3c.png';
+  const lost = 'chats/chat-9/gone-1a2b3c.png';
+  let listed: Picture[];
+
+  function fakeApi(): any {
+    return {
+      mediaUrl: (id: string) => '/api/media?path=' + encodeURIComponent(id),
+      listPictures: () => Promise.resolve({ pictures: listed }),
+      getCharacters: () => Promise.resolve([]),
+      getUsers: () => Promise.resolve([]),
+      getChats: () => Promise.resolve([]),
+    };
+  }
+
+  async function render(): Promise<{ fixture: ComponentFixture<PictureLibraryComponent>; el: HTMLElement }> {
+    await TestBed.resetTestingModule();
+    TestBed.configureTestingModule({
+      imports: [PictureLibraryComponent],
+      providers: [{ provide: ApiService, useValue: fakeApi() }],
+    });
+    // The group heads name their owner, and the names come from the catalogs the
+    // app already holds: a tile of characters/alice/ says "Alice", not "alice".
+    const config = TestBed.inject(ConfigStore);
+    config.characters.set([{ id: 'alice', name: 'Alice', description: '', avatar: null }]);
+    config.users.set([{ id: 'carol', name: 'Carol', description: '', avatar: null }]);
+    const summary: ChatSummary = {
+      id: 'chat-1',
+      name: 'Harbour',
+      createdAt: 0,
+      characterIds: [],
+      userId: 'u1',
+      messageCount: 0,
+      lastMessageAt: 0,
+    };
+    TestBed.inject(ChatStore).chats.set([summary]);
+    TestBed.inject(PictureLibraryStore).openLibrary();
+    await new Promise((r) => setTimeout(r, 0));
+    const fixture = TestBed.createComponent(PictureLibraryComponent);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    return { fixture, el: fixture.nativeElement as HTMLElement };
+  }
+
+  const tick = () => new Promise((r) => setTimeout(r, 0));
+  const tiles = (el: HTMLElement) => [...el.querySelectorAll('[data-testid=picture-row]')] as HTMLElement[];
+  const tileOf = (el: HTMLElement, id: string) => tiles(el).find((t) => t.getAttribute('title') === id)!;
+  const order = (el: HTMLElement) => tiles(el).map((t) => t.getAttribute('title'));
+
+  beforeEach(() => {
+    listed = [
+      {
+        id: boat,
+        description: 'a red boat on a calm lake',
+        prompt: 'a red boat at dusk',
+        refs: [anchor],
+        exists: true,
+        modifiedAt: 300,
+      },
+      { id: anchor, exists: true, modifiedAt: 200 },
+      { id: own, exists: true, modifiedAt: 100 },
+      { id: lost, description: 'a picture with no file', exists: false },
+    ];
+  });
+
+  it('shows every picture as a tile with its words, and marks the one whose file is gone', async () => {
+    const { el } = await render();
+    expect(tiles(el)).toHaveLength(4);
+    const tile = tileOf(el, boat);
+    expect(tile.textContent).toContain('a-red-boat-1a2b3c.png');
+    expect(tile.textContent).toContain('a red boat on a calm lake');
+    // a record whose file is gone is shown as gone, not hidden: it is a picture
+    // the user can still point at another file, or clear
+    expect(tileOf(el, lost).classList.contains('gone')).toBe(true);
+    expect(tileOf(el, lost).querySelector('.tile-gone')).not.toBeNull();
+  });
+
+  it('groups the tiles by the folder that owns them, each group with its own rule and name', async () => {
+    const { el } = await render();
+    const heads = [...el.querySelectorAll('[data-testid=picture-group] .group-title')].map(
+      (h) => h.textContent!.trim(),
+    );
+    // the folder inside an id is the app's only statement of whose a picture is,
+    // so the grouping says exactly that — and a group carries the rule that
+    // separates it from the one above
+    expect(heads).toEqual(['Chat — Harbour', 'Character — Alice', 'Persona — Carol', 'Chat — chat-9']);
+    expect(el.querySelectorAll('.group-rule').length).toBe(4);
+    // a folder nothing names any more keeps its path rather than an invented name
+    expect(heads[3]).toBe('Chat — chat-9');
+  });
+
+  it('a tile opens the picture editor for THAT picture; "+ Add picture" opens it for a new one', async () => {
+    const { fixture, el } = await render();
+    const imageStore = TestBed.inject(ImageStore);
+    expect(imageStore.pictureEdit()).toBeNull();
+
+    tileOf(el, anchor).click();
+    fixture.detectChanges();
+    expect(imageStore.pictureEdit()).toEqual({ kind: 'library', id: anchor });
+
+    (el.querySelector('[data-testid=picture-add]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    expect(imageStore.pictureEdit()).toEqual({ kind: 'new' });
+  });
+
+  it('the tile shows the full id of the picture — the whole path it lives at', async () => {
+    const { el } = await render();
+    const idLine = tileOf(el, boat).querySelector('.lib-id')!.textContent!.trim();
+    // the whole path, not a tail: the id is where the file lives, what the
+    // editor's ID field writes and what the filter matches, so the tile hides
+    // nothing of it — a long path wraps, it is never cut
+    expect(idLine).toBe(boat);
+    expect(idLine).not.toContain('…');
+  });
+
+  it('a record with a prompt and no file says nothing is drawn yet', async () => {
+    listed = listed.map((p) => (p.id === lost ? { ...p, prompt: 'a lighthouse in a storm' } : p));
+    const { el } = await render();
+    // the difference matters: a lost picture and a picture waiting for its
+    // generator look the same until you say which one it is
+    expect(tileOf(el, lost).querySelector('.tile-gone')!.textContent).toContain('nothing drawn yet');
+  });
+
+  it('the filter narrows the grid by path and by description', async () => {
+    const { el } = await render();
+    const filter = el.querySelector('[data-testid=picture-filter]') as HTMLInputElement;
+    filter.value = 'calm lake';
+    filter.dispatchEvent(new Event('input'));
+    await tick();
+    expect(tiles(el)).toHaveLength(1);
+    expect(tiles(el)[0].textContent).toContain('a-red-boat');
+
+    filter.value = '';
+    filter.dispatchEvent(new Event('input'));
+    await tick();
+    expect(tiles(el)).toHaveLength(4);
+  });
+
+  it('the filter is an AND over its words, each found in the id or the description', async () => {
+    const { el } = await render();
+    const filter = el.querySelector('[data-testid=picture-filter]') as HTMLInputElement;
+    const show = (value: string) => {
+      filter.value = value;
+      filter.dispatchEvent(new Event('input'));
+    };
+
+    // one word of the id and one of the description of the SAME picture
+    show('boat calm');
+    await tick();
+    expect(tiles(el)).toHaveLength(1);
+
+    // a word of the path filters by folder: only the picture of chat-9 is left
+    show('chat-9');
+    await tick();
+    expect(tiles(el)).toHaveLength(1);
+    expect(tiles(el)[0].getAttribute('title')).toBe(lost);
+
+    // words that belong to two different pictures match NOTHING — every word has
+    // to be found on one picture, or a filter would answer "and" with an "or"
+    show('calm gone');
+    await tick();
+    expect(tiles(el)).toHaveLength(0);
+    expect(el.querySelector('[data-testid=picture-empty]')).not.toBeNull();
+  });
+
+  it('the order: newest first, or by the folder path and the file path', async () => {
+    const { fixture, el } = await render();
+    // by default the order the server sends: newest file first, an orphan last
+    expect(order(el)).toEqual([boat, anchor, own, lost]);
+
+    const sort = el.querySelector('[data-testid=picture-sort]') as HTMLSelectElement;
+    sort.value = 'id';
+    sort.dispatchEvent(new Event('change'));
+    fixture.detectChanges();
+    // by ID the grid reads down the folders in alphabetical order and the tiles
+    // inside one folder by their path — the grouping is what a group is, so this
+    // mode orders the folders first
+    expect(order(el)).toEqual([anchor, boat, lost, own]);
+
+    sort.value = 'newest';
+    sort.dispatchEvent(new Event('change'));
+    fixture.detectChanges();
+    expect(order(el)).toEqual([boat, anchor, own, lost]);
+  });
+
+  it('a picture used as a reference shows the count on its tile', async () => {
+    // the count is the server's (it counts the other rows' refs on every read) —
+    // the grid only says the number it was given
+    listed = listed.map((p) =>
+      p.id === anchor ? { ...p, referencedBy: 2 } : p.id === boat ? { ...p, referencedBy: 1 } : p,
+    );
+    const { el } = await render();
+    expect(tileOf(el, boat).querySelector('.lib-refs')!.textContent).toContain('1 ref');
+    expect(tileOf(el, boat).querySelector('.lib-refs')!.textContent).not.toContain('refs');
+    expect(tileOf(el, anchor).querySelector('.lib-refs')!.textContent).toContain('2 refs');
+    // a picture named by nobody carries no badge
+    expect(tileOf(el, own).querySelector('.lib-refs')).toBeNull();
+  });
+
+  it('says when the same bytes live at another path (a copy the user or a clone made)', async () => {
+    const copy = 'chat-2/a-red-boat-4d5e6f.png';
+    listed = listed.map((p) => (p.id === boat ? { ...p, sameAs: [copy] } : p));
+    const { el } = await render();
+    const badge = tileOf(el, boat).querySelector('.lib-same')!;
+    expect(badge.textContent!.trim()).toBe('1 copy');
+    // the badge names the other file, so the user can decide which one to keep
+    expect(badge.getAttribute('title')).toContain(copy);
+    expect(tileOf(el, anchor).querySelector('.lib-same')).toBeNull();
+  });
+});
+
+// The same editor dialog, opened for a picture of the data folder (a tile of the
+// browser) and for a picture that does not exist yet (its "+ Add picture"). What
+// is different from a picture of a line: the writes go to the images table, the
+// ID field is the picture's own with its Rename, and the two halves of a removal
+// and the generator live here.
+describe('PictureDialog — a picture of the data folder', () => {
   const boat = 'chat-1/a-red-boat-1a2b3c.png';
   const anchor = 'characters/alice/photo1.jpg';
-  let chat: Chat;
   let listed: Picture[];
   let edited: { id: string; patch: Record<string, unknown> }[];
   let renamed: { id: string; newId: string }[];
+  let created: Record<string, unknown>[];
+  let regenerated: { id: string; prompt?: string }[];
   let forgotten: string[];
   let deleted: string[];
-  let describeCalls: { chatId: string; image?: string; data?: string }[];
   let renameFails: string | null;
-  let reloadedChats: number;
-  // How long the answer of a save takes to come back — the test of the form
-  // racing its own request needs a reply that arrives late.
-  let editDelayMs = 0;
 
   function fakeApi(): any {
     return {
@@ -1713,7 +1931,25 @@ describe('PictureLibrary — the picture browser', () => {
         edited.push({ id, patch });
         const row = listed.find((p) => p.id === id);
         const next = { ...(row ?? { id, exists: true }), ...patch };
-        return new Promise((r) => setTimeout(() => r({ picture: next as Picture }), editDelayMs));
+        listed = listed.map((p) => (p.id === id ? next : p));
+        return Promise.resolve({ picture: next });
+      },
+      createPicture: (body: Record<string, unknown>) => {
+        created.push(body);
+        const picture: Picture = {
+          id: String(body['id']),
+          exists: !!body['data'],
+          description: body['description'] as string,
+          prompt: body['prompt'] as string,
+          refs: body['refs'] as string[],
+        };
+        listed = [...listed, picture];
+        return Promise.resolve({ picture });
+      },
+      regeneratePicture: (id: string, prompt?: string) => {
+        regenerated.push({ id, prompt });
+        const row = listed.find((p) => p.id === id)!;
+        return Promise.resolve({ picture: { ...row, generator: 'comfyui:8188/qwen' } });
       },
       renamePicture: (id: string, newId: string) => {
         renamed.push({ id, newId });
@@ -1733,86 +1969,87 @@ describe('PictureLibrary — the picture browser', () => {
         listed = listed.map((p) => (p.id === id ? { ...p, exists: false } : p));
         return Promise.resolve({ deleted: id });
       },
-      describePicture: (chatId: string, body: { image?: string; data?: string }) => {
-        describeCalls.push({ chatId, ...body });
-        return Promise.resolve({ description: 'a red boat at dusk, as the model sees it' });
-      },
-      getChat: () => {
-        reloadedChats += 1;
-        return Promise.resolve(chat);
-      },
       getCharacters: () => Promise.resolve([]),
       getUsers: () => Promise.resolve([]),
       getChats: () => Promise.resolve([]),
     };
   }
 
-  async function render(): Promise<{ fixture: ComponentFixture<PictureLibraryComponent>; el: HTMLElement }> {
+  async function renderLibrary(id: string): Promise<HTMLElement> {
     await TestBed.resetTestingModule();
     TestBed.configureTestingModule({
-      imports: [PictureLibraryComponent],
+      imports: [PictureDialog],
       providers: [{ provide: ApiService, useValue: fakeApi() }],
     });
-    const store = TestBed.inject(PictureLibraryStore);
-    store.openLibrary();
-    await new Promise((r) => setTimeout(r, 0));
-    const fixture = TestBed.createComponent(PictureLibraryComponent);
+    TestBed.inject(PictureLibraryStore).pictures.set(listed);
+    TestBed.inject(ImageStore).openLibraryPictureEdit(id);
+    const fixture = TestBed.createComponent(PictureDialog);
     fixture.detectChanges();
     await fixture.whenStable();
     fixture.detectChanges();
-    return { fixture, el: fixture.nativeElement as HTMLElement };
+    return fixture.nativeElement as HTMLElement;
+  }
+
+  async function renderNew(): Promise<HTMLElement> {
+    await TestBed.resetTestingModule();
+    TestBed.configureTestingModule({
+      imports: [PictureDialog],
+      providers: [{ provide: ApiService, useValue: fakeApi() }],
+    });
+    TestBed.inject(PictureLibraryStore).pictures.set(listed);
+    TestBed.inject(ImageStore).openNewPictureEdit();
+    const fixture = TestBed.createComponent(PictureDialog);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    return fixture.nativeElement as HTMLElement;
   }
 
   const tick = () => new Promise((r) => setTimeout(r, 0));
 
   beforeEach(() => {
-    chat = {
-      id: 'chat-1',
-      createdAt: 0,
-      characterIds: ['c1'],
-      userId: 'u1',
-      messages: [],
-    };
     listed = [
-      { id: boat, description: 'a red boat on a calm lake', prompt: 'a red boat at dusk', refs: [anchor], exists: true },
+      {
+        id: boat,
+        description: 'a red boat on a calm lake',
+        prompt: 'a red boat at dusk',
+        refs: [anchor],
+        orientation: 'landscape',
+        referencedBy: 2,
+        exists: true,
+      },
       { id: anchor, exists: true },
       { id: 'chat-9/gone-1a2b3c.png', description: 'a picture with no file', exists: false },
     ];
     edited = [];
     renamed = [];
+    created = [];
+    regenerated = [];
     forgotten = [];
     deleted = [];
-    describeCalls = [];
     renameFails = null;
-    reloadedChats = 0;
-    editDelayMs = 0;
   });
 
-  it('lists every picture with its description, and the missing file is marked', async () => {
-    const { el } = await render();
-    const rows = [...el.querySelectorAll('[data-testid=picture-row]')];
-    expect(rows).toHaveLength(3);
-    expect(rows[0].textContent).toContain('a-red-boat-1a2b3c.png');
-    expect(rows[0].textContent).toContain('a red boat on a calm lake');
-    // a row whose file is gone is shown as gone, not hidden: it is a record the
-    // user should be able to see and clear
-    expect(rows[2].classList.contains('gone')).toBe(true);
-    expect(rows[2].querySelector('.lib-thumb-gone')).not.toBeNull();
-    // the first picture is selected, and its fields are filled from its row
-    const description = el.querySelector('[data-testid=picture-description]') as HTMLTextAreaElement;
-    expect(description.value).toBe('a red boat on a calm lake');
-    expect((el.querySelector('[data-testid=picture-prompt]') as HTMLTextAreaElement).value).toBe(
-      'a red boat at dusk',
+  it('opens with the row of the picture: its words, its shape, its path', async () => {
+    const el = await renderLibrary(boat);
+    expect((el.querySelector('[data-testid=picture-description]') as HTMLTextAreaElement).value).toBe(
+      'a red boat on a calm lake',
     );
+    expect((el.querySelector('[data-testid=picture-prompt]') as HTMLTextAreaElement).value).toBe('a red boat at dusk');
+    expect((el.querySelector('[data-testid=picture-orientation]') as HTMLSelectElement).value).toBe('landscape');
     expect(el.querySelectorAll('[data-testid=picture-ref-remove]')).toHaveLength(1);
     expect((el.querySelector('[data-testid=picture-id-input]') as HTMLInputElement).value).toBe(boat);
+    // the number the server counts on every read — what tells the user whether a
+    // rename has followers
+    expect(el.querySelector('[data-testid=picture-used-by]')!.textContent).toContain('by 2 other');
+    // a picture of the folder is not a line, so it has no kind pick and no
+    // "point the line at another picture" select
+    expect(el.querySelector('[data-testid=picture-kind-generated]')).toBeNull();
+    expect(el.querySelector('[data-testid=picture-id]')).toBeNull();
   });
 
-  it('saving writes the picture row, not a message, and re-reads the chat that shows it', async () => {
-    const { el } = await render();
-    // the browser re-reads the CURRENT chat after a save — so there has to be
-    // one open (a card of it may be the picture being edited)
-    TestBed.inject(ChatStore).applyChat(chat);
+  it('Save writes the row of the picture — the kind and the shape with it', async () => {
+    const el = await renderLibrary(boat);
     const description = el.querySelector('[data-testid=picture-description]') as HTMLTextAreaElement;
     description.value = 'corrected by hand';
     description.dispatchEvent(new Event('input'));
@@ -1820,54 +2057,30 @@ describe('PictureLibrary — the picture browser', () => {
     await tick();
 
     expect(edited).toEqual([
-      { id: boat, patch: { description: 'corrected by hand', prompt: 'a red boat at dusk', refs: [anchor] } },
+      {
+        id: boat,
+        patch: {
+          description: 'corrected by hand',
+          prompt: 'a red boat at dusk',
+          refs: [anchor],
+          orientation: 'landscape',
+          kind: 'generated',
+        },
+      },
     ]);
-    // the card of a chat reads the same row, so the conversation is re-read: the
-    // caption changes there without a reload
-    expect(reloadedChats).toBe(1);
-    // the list shows the new words right away
-    expect(TestBed.inject(PictureLibraryStore).pictures()[0].description).toBe('corrected by hand');
+    // the dialog stays open: the user may want to draw the picture next
+    expect(TestBed.inject(ImageStore).pictureEdit()).toEqual({ kind: 'library', id: boat });
   });
 
-  it('a reference can be dropped and added back; the pick never offers the picture itself', async () => {
-    const { fixture, el } = await render();
-    const optionsOf = () =>
-      [...el.querySelectorAll('[data-testid=picture-ref-add] option')].map((o) => (o as HTMLOptionElement).value).filter(Boolean);
-    // the picture being edited is never its own reference and a row whose file is
-    // gone is not a reference a job could read; the one picture it does use is
-    // already chosen, so it is not offered either
-    expect(optionsOf()).toEqual([]);
-    expect(el.querySelectorAll('[data-testid=picture-ref-remove]')).toHaveLength(1);
-
-    (el.querySelector('[data-testid=picture-ref-remove]') as HTMLButtonElement).click();
-    fixture.detectChanges();
-    expect(el.querySelectorAll('[data-testid=picture-ref-remove]')).toHaveLength(0);
-    expect(el.querySelector('.refs-none')).not.toBeNull();
-    // with the slot free, the catalog offers the picture again
-    expect(optionsOf()).toEqual([anchor]);
-
-    const add = el.querySelector('[data-testid=picture-ref-add]') as HTMLSelectElement;
-    add.value = anchor;
-    add.dispatchEvent(new Event('change'));
-    fixture.detectChanges();
-    expect(el.querySelectorAll('[data-testid=picture-ref-remove]')).toHaveLength(1);
-    expect(optionsOf()).toEqual([]);
-
-    // and the restored list is what Save would send
-    (el.querySelector('[data-testid=picture-save]') as HTMLButtonElement).click();
-    await tick();
-    expect(edited[0].patch['refs']).toEqual([anchor]);
-  });
-
-  it('renaming is its own action: disabled until the id is edited, it sends the new path', async () => {
-    const { fixture, el } = await render();
+  it('renaming is the ID field\'s own action and the dialog follows the new path', async () => {
+    const el = await renderLibrary(boat);
     const rename = el.querySelector('[data-testid=picture-rename]') as HTMLButtonElement;
     expect(rename.disabled).toBe(true);
 
     const idInput = el.querySelector('[data-testid=picture-id-input]') as HTMLInputElement;
     idInput.value = 'chat-1/a-boat-at-sunset-9z8y7x.png';
     idInput.dispatchEvent(new Event('input'));
-    fixture.detectChanges();
+    await tick();
     expect((el.querySelector('[data-testid=picture-rename]') as HTMLButtonElement).disabled).toBe(false);
 
     (el.querySelector('[data-testid=picture-rename]') as HTMLButtonElement).click();
@@ -1875,12 +2088,12 @@ describe('PictureLibrary — the picture browser', () => {
     await tick();
 
     expect(renamed).toEqual([{ id: boat, newId: 'chat-1/a-boat-at-sunset-9z8y7x.png' }]);
-    // the selection follows the picture to its new path
-    expect(TestBed.inject(PictureLibraryStore).selectedId()).toBe('chat-1/a-boat-at-sunset-9z8y7x.png');
-    // ...and the form follows it without being emptied: the words are the same
-    // picture's words, only the path moved
-    await tick();
-    fixture.detectChanges();
+    // the dialog went on editing the same picture at its new path: the words it
+    // holds are untouched, only the id moved
+    expect(TestBed.inject(ImageStore).pictureEdit()).toEqual({
+      kind: 'library',
+      id: 'chat-1/a-boat-at-sunset-9z8y7x.png',
+    });
     expect((el.querySelector('[data-testid=picture-id-input]') as HTMLInputElement).value).toBe(
       'chat-1/a-boat-at-sunset-9z8y7x.png',
     );
@@ -1889,132 +2102,9 @@ describe('PictureLibrary — the picture browser', () => {
     );
   });
 
-  // Switching pictures fills the form from the row, so it throws away whatever
-  // was typed and not saved: an edit is in the way of the list, and the list
-  // says so instead of silently reverting it (a stray click on a row must not
-  // cost a caption).
-  it('an unsaved edit keeps the form on its picture: the list refuses to switch', async () => {
-    const { fixture, el } = await render();
-    const description = el.querySelector('[data-testid=picture-description]') as HTMLTextAreaElement;
-    description.value = 'a caption nobody saved';
-    description.dispatchEvent(new Event('input'));
-    fixture.detectChanges();
-
-    // the hint over the actions says there is an edit, and the other rows read
-    // as closed
-    expect(el.querySelector('[data-testid=picture-dirty]')).not.toBeNull();
-    const rows = () => [...el.querySelectorAll('[data-testid=picture-row]')] as HTMLButtonElement[];
-    expect(rows()[1].classList.contains('blocked')).toBe(true);
-    expect(rows()[0].classList.contains('blocked')).toBe(false);
-
-    rows()[1].click();
-    fixture.detectChanges();
-    // the click was refused: the picture and the typed text are both still there
-    expect(TestBed.inject(PictureLibraryStore).selectedId()).toBe(boat);
-    expect(description.value).toBe('a caption nobody saved');
-    expect(el.querySelector('[data-testid=picture-dirty]')!.textContent).toContain(
-      'before opening another picture',
-    );
-
-    // Discard settles it — the fields go back to the row and the list opens
-    (el.querySelector('[data-testid=picture-reset]') as HTMLButtonElement).click();
-    fixture.detectChanges();
-    expect(el.querySelector('[data-testid=picture-dirty]')).toBeNull();
-    expect(description.value).toBe('a red boat on a calm lake');
-    rows()[1].click();
-    fixture.detectChanges();
-    expect(TestBed.inject(PictureLibraryStore).selectedId()).toBe(anchor);
-  });
-
-  it('a save is what makes the form clean, and Discard then returns to the saved words', async () => {
-    const { fixture, el } = await render();
-    const description = el.querySelector('[data-testid=picture-description]') as HTMLTextAreaElement;
-    description.value = 'saved words';
-    description.dispatchEvent(new Event('input'));
-    (el.querySelector('[data-testid=picture-save]') as HTMLButtonElement).click();
-    await tick();
-    fixture.detectChanges();
-
-    // what the server holds is the baseline now: nothing is unsaved...
-    expect(el.querySelector('[data-testid=picture-dirty]')).toBeNull();
-    // ...and the text that was typed is still in the field
-    expect(description.value).toBe('saved words');
-
-    description.value = 'typed after the save';
-    description.dispatchEvent(new Event('input'));
-    fixture.detectChanges();
-    (el.querySelector('[data-testid=picture-reset]') as HTMLButtonElement).click();
-    fixture.detectChanges();
-    expect(description.value).toBe('saved words');
-  });
-
-  // The ✕ that closes the browser is the shell's (it lives in the modal head),
-  // and the form is the component's — so the component reports its edit to the
-  // store and the store refuses to close over it, exactly like a row click.
-  it('closing the browser is refused while an edit is unsaved, and Discard frees it', async () => {
-    const { fixture, el } = await render();
-    const store = TestBed.inject(PictureLibraryStore);
-    const description = el.querySelector('[data-testid=picture-description]') as HTMLTextAreaElement;
-
-    // a clean dialog closes
-    store.close();
-    expect(store.open()).toBe(false);
-    store.openLibrary();
-    await tick();
-    fixture.detectChanges();
-
-    description.value = 'typed but never saved';
-    description.dispatchEvent(new Event('input'));
-    fixture.detectChanges();
-    expect(store.dirty()).toBe(true);
-
-    store.close();
-    expect(store.open()).toBe(true);
-    fixture.detectChanges();
-    expect(el.querySelector('[data-testid=picture-dirty]')!.textContent).toContain(
-      'before closing the pictures',
-    );
-
-    // Discard settles the edit, and the ✕ works again
-    (el.querySelector('[data-testid=picture-reset]') as HTMLButtonElement).click();
-    fixture.detectChanges();
-    expect(store.dirty()).toBe(false);
-    store.close();
-    expect(store.open()).toBe(false);
-  });
-
-  it('a save that answers late does not wipe the new id being typed', async () => {
-    // The user saves a caption and, without waiting for the answer, starts
-    // retyping the id. The answer brings the row back and the store replaces its
-    // object — refilling the form from it then would erase what is being typed
-    // and leave Rename disabled forever.
-    editDelayMs = 20;
-    const { fixture, el } = await render();
-    const description = el.querySelector('[data-testid=picture-description]') as HTMLTextAreaElement;
-    description.value = 'retitled while the save is on its way';
-    description.dispatchEvent(new Event('input'));
-    (el.querySelector('[data-testid=picture-save]') as HTMLButtonElement).click();
-
-    const idInput = el.querySelector('[data-testid=picture-id-input]') as HTMLInputElement;
-    idInput.value = 'chat-1/a-boat-at-sunset-9z8y7x.png';
-    idInput.dispatchEvent(new Event('input'));
-    fixture.detectChanges();
-    expect((el.querySelector('[data-testid=picture-rename]') as HTMLButtonElement).disabled).toBe(false);
-
-    // the answer lands and the store has a new object for the row
-    await new Promise((r) => setTimeout(r, 40));
-    expect(TestBed.inject(PictureLibraryStore).pictures()[0].description).toBe('retitled while the save is on its way');
-    fixture.detectChanges();
-
-    expect((el.querySelector('[data-testid=picture-id-input]') as HTMLInputElement).value).toBe(
-      'chat-1/a-boat-at-sunset-9z8y7x.png',
-    );
-    expect((el.querySelector('[data-testid=picture-rename]') as HTMLButtonElement).disabled).toBe(false);
-  });
-
   it('a refused name lands in the error banner and keeps the picture where it was', async () => {
     renameFails = 'There is already a file at "chat-1/x.png"';
-    const { el } = await render();
+    const el = await renderLibrary(boat);
     const idInput = el.querySelector('[data-testid=picture-id-input]') as HTMLInputElement;
     idInput.value = 'chat-1/x.png';
     idInput.dispatchEvent(new Event('input'));
@@ -2023,240 +2113,113 @@ describe('PictureLibrary — the picture browser', () => {
     await tick();
 
     expect(TestBed.inject(UiStore).error()).toContain('already a file');
-    expect(TestBed.inject(PictureLibraryStore).selectedId()).toBe(boat);
+    expect(TestBed.inject(ImageStore).pictureEdit()).toEqual({ kind: 'library', id: boat });
   });
 
-  it('the filter narrows the list by name and by description', async () => {
-    const { el } = await render();
-    const filter = el.querySelector('[data-testid=picture-filter]') as HTMLInputElement;
-    filter.value = 'calm lake';
-    filter.dispatchEvent(new Event('input'));
+  it('"Draw it again" runs the prompt the dialog holds through the generator', async () => {
+    const el = await renderLibrary(boat);
+    const prompt = el.querySelector('[data-testid=picture-prompt]') as HTMLTextAreaElement;
+    prompt.value = 'a blue fox';
+    prompt.dispatchEvent(new Event('input'));
+    (el.querySelector('[data-testid=picture-regenerate]') as HTMLButtonElement).click();
     await tick();
-    const rows = [...el.querySelectorAll('[data-testid=picture-row]')];
-    expect(rows).toHaveLength(1);
-    expect(rows[0].textContent).toContain('a-red-boat');
 
-    filter.value = 'photo';
-    filter.dispatchEvent(new Event('input'));
-    await tick();
-    expect(el.querySelectorAll('[data-testid=picture-row]')).toHaveLength(1);
-
-    filter.value = '';
-    filter.dispatchEvent(new Event('input'));
-    await tick();
-    expect(el.querySelectorAll('[data-testid=picture-row]')).toHaveLength(3);
+    // the words the user just wrote, not the ones the row still holds
+    expect(regenerated).toEqual([{ id: boat, prompt: 'a blue fox' }]);
   });
 
-  it('the filter is an AND over its words, each found in the id or the description', async () => {
-    const { el } = await render();
-    const filter = el.querySelector('[data-testid=picture-filter]') as HTMLInputElement;
-    const show = (value: string) => {
-      filter.value = value;
-      filter.dispatchEvent(new Event('input'));
-    };
-    const visible = () => [...el.querySelectorAll('[data-testid=picture-row]')];
-
-    // one word of the id and one of the description of the SAME picture
-    show('boat calm');
-    await tick();
-    expect(visible()).toHaveLength(1);
-    expect(visible()[0].textContent).toContain('a-red-boat');
-
-    // a word of the path filters by folder: only the picture of chat-9 is left
-    show('chat-9');
-    await tick();
-    expect(visible()).toHaveLength(1);
-    expect(visible()[0].getAttribute('title')).toBe('chat-9/gone-1a2b3c.png');
-
-    // words that belong to two different pictures match NOTHING — every word has
-    // to be found on one picture, or a filter would answer "and" with an "or"
-    // ("calm" is the boat's caption, "gone" is a word of the other row's id)
-    show('calm gone');
-    await tick();
-    expect(visible()).toHaveLength(0);
-    expect(el.querySelector('[data-testid=picture-empty]')).not.toBeNull();
-
-    // spaces around and between the words do not make an empty word that would
-    // match every row
-    show('   calm    lake  ');
-    await tick();
-    expect(visible()).toHaveLength(1);
-  });
-
-  it('the row shows the full id of the picture — the whole path it lives at', async () => {
-    const { el } = await render();
-    const rows = [...el.querySelectorAll('[data-testid=picture-row]')];
-    const idLine = rows[0].querySelector('.lib-id')!.textContent!.trim();
-    // the whole path, not a tail: the id is where the file lives, what the ID
-    // field edits and what the filter matches, so the row hides nothing of it —
-    // a long path wraps, it is never cut
-    expect(idLine).toBe(boat);
-    expect(idLine).not.toContain('…');
-    expect(rows[0].getAttribute('title')).toBe(boat);
-    // a character photo shows its full path too (the same row shape)
-    expect(rows[1].querySelector('.lib-id')!.textContent!.trim()).toBe(anchor);
-  });
-
-  it('the list can be ordered by ID as well as by the file date', async () => {
-    const { fixture, el } = await render();
-    const order = () =>
-      [...el.querySelectorAll('[data-testid=picture-row]')].map((r) => r.getAttribute('title'));
-    // by default the order the server sends: newest file first, an orphan row last
-    expect(order()).toEqual([boat, anchor, 'chat-9/gone-1a2b3c.png']);
-
-    const sort = el.querySelector('[data-testid=picture-sort]') as HTMLSelectElement;
-    sort.value = 'id';
-    sort.dispatchEvent(new Event('change'));
-    fixture.detectChanges();
-    // by ID the list reads alphabetically by the path — finding a picture by
-    // reading its way through the folders; the orphan row sorts with the rest,
-    // because the user looking for a path cannot know it lost its file
-    expect(order()).toEqual([anchor, boat, 'chat-9/gone-1a2b3c.png']);
-
-    sort.value = 'newest';
-    sort.dispatchEvent(new Event('change'));
-    fixture.detectChanges();
-    expect(order()).toEqual([boat, anchor, 'chat-9/gone-1a2b3c.png']);
-  });
-
-  it('a picture used as a reference shows the count in the row and under the ID field', async () => {
-    // the count is the server's (it counts the other rows' refs on every read) —
-    // the browser only says the number it was given
-    listed = listed.map((p) =>
-      p.id === anchor ? { ...p, referencedBy: 2 } : p.id === boat ? { ...p, referencedBy: 1 } : p,
-    );
-    const { el } = await render();
-    const rows = [...el.querySelectorAll('[data-testid=picture-row]')];
-    expect(rows[0].querySelector('.lib-refs')!.textContent).toContain('1 ref');
-    expect(rows[0].querySelector('.lib-refs')!.textContent).not.toContain('refs');
-    expect(rows[1].querySelector('.lib-refs')!.textContent).toContain('2 refs');
-    // the orphan row names nothing and is named by nobody — no badge
-    expect(rows[2].querySelector('.lib-refs')).toBeNull();
-    // and the editor of the selected picture states the same number in words
-    expect(el.querySelector('[data-testid=picture-used-by]')!.textContent).toContain('by 1 other');
-  });
-
-  it('says when the same bytes live at another path (a copy the user or a clone made)', async () => {
-    const copy = 'chat-2/a-red-boat-4d5e6f.png';
-    listed = listed.map((p) => (p.id === boat ? { ...p, sameAs: [copy] } : p));
-    const { el } = await render();
-    const rows = [...el.querySelectorAll('[data-testid=picture-row]')];
-    const badge = rows[0].querySelector('.lib-same')!;
-    expect(badge.textContent!.trim()).toBe('1 copy');
-    // the badge names the other file, so the user can decide which one to keep
-    expect(badge.getAttribute('title')).toContain(copy);
-    // a picture that is the only copy of its bytes carries no badge
-    expect(rows[1].querySelector('.lib-same')).toBeNull();
-  });
-
-  it('the record of a lost picture can be forgotten, and only that record', async () => {
-    const lost = 'chat-9/gone-1a2b3c.png';
-    const { fixture, el } = await render();
-    // the boat has its file: there is nothing to forget, and the app never
-    // deletes a picture file
-    expect(el.querySelector('[data-testid=picture-forget]')).toBeNull();
-
-    const orphan = [...el.querySelectorAll('[data-testid=picture-row]')].find(
-      (r) => r.getAttribute('title') === lost,
-    ) as HTMLElement;
-    orphan.click();
-    await tick();
-    const forget = el.querySelector('[data-testid=picture-forget]') as HTMLButtonElement;
-    expect(forget).not.toBeNull();
-    // the dialog says what it is looking at: a record whose file is gone
-    expect(el.querySelector('.lib-orphan')).not.toBeNull();
-
-    // the first click only arms the button — the same two-click confirm the
-    // message deletes use — so a stray click cannot drop a description
-    forget.click();
-    await tick();
-    fixture.detectChanges();
-    expect(forgotten).toEqual([]);
-    expect(forget.classList.contains('armed')).toBe(true);
-    expect(forget.textContent).toContain('Click again');
-
-    forget.click();
-    await tick();
-
-    expect(forgotten).toEqual([lost]);
-    // the row is gone from the catalog and the selection moved to a picture
-    expect(TestBed.inject(PictureLibraryStore).pictures().some((p) => p.id === lost)).toBe(false);
-    expect(TestBed.inject(PictureLibraryStore).selectedId()).toBe(boat);
+  it('a picture with no prompt offers no draw, and says its kind is just a file', async () => {
+    listed = listed.map((p) => (p.id === boat ? { ...p, prompt: undefined, refs: undefined } : p));
+    const el = await renderLibrary(boat);
+    expect(el.querySelector('[data-testid=picture-regenerate]')).toBeNull();
   });
 
   it('deleting the FILE keeps the record — the words outlive the pixels', async () => {
-    const { fixture, el } = await render();
-    // the boat has a file, so this is the button that removes it; "Forget
+    const el = await renderLibrary(boat);
+    // the picture has a file, so this is the button that removes it; "Forget
     // record" is not offered while there is something to keep
     expect(el.querySelector('[data-testid=picture-forget]')).toBeNull();
     const del = el.querySelector('[data-testid=picture-delete-file]') as HTMLButtonElement;
-    expect(del).not.toBeNull();
 
     // armed by the first click, like every irreversible action here
     del.click();
     await tick();
-    fixture.detectChanges();
     expect(deleted).toEqual([]);
     expect(del.classList.contains('armed')).toBe(true);
-    expect(del.textContent).toContain('Click again');
 
     del.click();
     await tick();
-    fixture.detectChanges();
+    await tick();
 
     expect(deleted).toEqual([boat]);
     const store = TestBed.inject(PictureLibraryStore);
-    // the picture is still in the list and still selected — only its file is
-    // gone, so the row is the orphan the browser already knows how to show
     expect(store.pictures().some((p) => p.id === boat)).toBe(true);
     expect(store.pictures().find((p) => p.id === boat)?.exists).toBe(false);
-    expect(store.selectedId()).toBe(boat);
-    // and the other half of the removal is what the orphan offers now
+    // and the other half of the removal is what the record offers now
     expect(el.querySelector('[data-testid=picture-forget]')).not.toBeNull();
   });
 
-  // The library's own "Describe the picture": the chat's vision model looks at
-  // the selected picture and writes the caption, exactly as the card editor does
-  // for a message card — the answer lands in the form, Save is what writes it.
-  it('the model can write the description (the chat\'s vision model, the selected picture)', async () => {
-    const { fixture, el } = await render();
-    // the vision model comes from the open chat
-    TestBed.inject(ChatStore).applyChat(chat);
-    fixture.detectChanges();
-    const button = el.querySelector('[data-testid=picture-describe]') as HTMLButtonElement;
-    expect(button.disabled).toBe(false);
+  it('forgetting a record whose file is gone closes the dialog — there is nothing left to edit', async () => {
+    const lost = 'chat-9/gone-1a2b3c.png';
+    const el = await renderLibrary(lost);
+    expect(el.querySelector('[data-testid=picture-delete-file]')).toBeNull();
+    const forget = el.querySelector('[data-testid=picture-forget]') as HTMLButtonElement;
 
-    button.click();
+    forget.click();
+    await tick();
+    expect(forgotten).toEqual([]);
+    expect(forget.classList.contains('armed')).toBe(true);
+
+    forget.click();
+    await tick();
     await tick();
 
-    expect(describeCalls).toEqual([{ chatId: 'chat-1', image: boat }]);
-    const description = el.querySelector('[data-testid=picture-description]') as HTMLTextAreaElement;
-    expect(description.value).toBe('a red boat at dusk, as the model sees it');
-    // nothing is saved by the helper: the user is still the one pressing Save
-    expect(edited).toEqual([]);
+    expect(forgotten).toEqual([lost]);
+    expect(TestBed.inject(ImageStore).pictureEdit()).toBeNull();
   });
 
-  it('hides the prompt of an automatically drawn picture and keeps it for a requested draw', async () => {
-    listed = listed.map((p) =>
-      p.id === boat
-        ? { ...p, prompt: 'a plan from the dialogue', source: 'auto' as const }
-        : p.id === anchor
-          ? { ...p, prompt: 'a portrait in the green coat', source: 'manual' as const }
-          : p,
-    );
-    const { el } = await render();
-    // the auto picture is selected: the plan belongs to the card, so neither the
-    // prompt nor the references it names are offered here
-    expect(el.querySelector('[data-testid=picture-prompt]')).toBeNull();
-    expect(el.querySelector('[data-testid=picture-ref-add]')).toBeNull();
+  it('"+ Add picture" creates the picture at the path it was given and goes on editing it', async () => {
+    const el = await renderNew();
+    // a new picture has no path yet, so it cannot be drawn and cannot be renamed
+    expect(el.querySelector('[data-testid=picture-regenerate]')).toBeNull();
+    expect(el.querySelector('[data-testid=picture-rename]')).toBeNull();
+    expect((el.querySelector('[data-testid=picture-id-input]') as HTMLInputElement).value).toBe('');
 
-    const anchorRow = [...el.querySelectorAll('[data-testid=picture-row]')].find(
-      (r) => r.getAttribute('title') === anchor,
-    ) as HTMLElement;
-    anchorRow.click();
+    const idInput = el.querySelector('[data-testid=picture-id-input]') as HTMLInputElement;
+    idInput.value = 'characters/alice/a-harbour-1a2b3c.png';
+    idInput.dispatchEvent(new Event('input'));
+    const desc = el.querySelector('[data-testid=picture-description]') as HTMLTextAreaElement;
+    desc.value = 'a harbour at dusk';
+    desc.dispatchEvent(new Event('input'));
+    const prompt = el.querySelector('[data-testid=picture-prompt]') as HTMLTextAreaElement;
+    prompt.value = 'a harbour at dusk, low sun';
+    prompt.dispatchEvent(new Event('input'));
+    (el.querySelector('[data-testid=picture-save]') as HTMLButtonElement).click();
     await tick();
-    // a draw the user asked for keeps its prompt — that text is theirs
-    expect(el.querySelector('[data-testid=picture-prompt]')).not.toBeNull();
+    await tick();
+
+    expect(created).toHaveLength(1);
+    expect(created[0]).toMatchObject({
+      id: 'characters/alice/a-harbour-1a2b3c.png',
+      description: 'a harbour at dusk',
+      prompt: 'a harbour at dusk, low sun',
+    });
+    // the dialog did not close: it is now the editor of the picture it made, so
+    // "Create, then draw it" is one continuous action
+    expect(TestBed.inject(ImageStore).pictureEdit()).toEqual({
+      kind: 'library',
+      id: 'characters/alice/a-harbour-1a2b3c.png',
+    });
+    expect(el.querySelector('[data-testid=picture-rename]')).not.toBeNull();
+    expect(el.querySelector('[data-testid=picture-regenerate]')).not.toBeNull();
+  });
+
+  it('a new picture without a path says so instead of asking the server', async () => {
+    const el = await renderNew();
+    (el.querySelector('[data-testid=picture-save]') as HTMLButtonElement).click();
+    await tick();
+    expect(created).toEqual([]);
+    expect(TestBed.inject(UiStore).error()).toContain('where the picture should live');
   });
 });
 

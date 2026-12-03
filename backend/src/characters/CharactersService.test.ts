@@ -192,6 +192,60 @@ describe("delete", () => {
   });
 });
 
+// The pictures of a character are plain files of her folder whose ROWS live in
+// the one global images table. The folder going away turns those rows into
+// orphans the picture browser shows forever (a group whose owner is gone) and
+// the picture planner keeps offering as face anchors, so the delete clears them
+// with the folder — the same rule a deleted chat follows.
+describe("delete clears the images table", () => {
+  let meta: ImageMetaService;
+  let svc: CharactersService;
+
+  beforeEach(() => {
+    meta = new ImageMetaService(() => root);
+    svc = new CharactersService(() => dir, () => path.join(root, "catalogs.db"), meta);
+  });
+  afterEach(() => {
+    svc.close();
+    meta.close();
+  });
+
+  it("drops the rows of her pictures and leaves every other folder alone", () => {
+    svc.save({ id: "alice", name: "Alice", description: "" });
+    svc.save({ id: "alice-copy", name: "Copy", description: "" });
+    meta.set("characters/alice/face-1a2b3c.png", { description: "a red head" });
+    meta.set("characters/alice/second-9f8e7d.png", { prompt: "a boat" });
+    meta.set("characters/alice-copy/face-222222.png", { description: "the copy's face" });
+    meta.set("chats/room/a-boat-1a2b3c.png", { description: "the chat's own" });
+
+    expect(svc.delete("alice")).toBe(true);
+
+    expect(meta.get("characters/alice/face-1a2b3c.png")).toBeNull();
+    expect(meta.get("characters/alice/second-9f8e7d.png")).toBeNull();
+    // the prefix is a folder, not a substring — a neighbour whose name merely
+    // starts with hers keeps its pictures and their rows
+    expect(meta.get("characters/alice-copy/face-222222.png")?.description).toBe("the copy's face");
+    expect(meta.get("chats/room/a-boat-1a2b3c.png")?.description).toBe("the chat's own");
+  });
+
+  it("clears the rows when only they are left (her files deleted by hand)", () => {
+    svc.save({ id: "alice", name: "Alice", description: "" });
+    meta.set("characters/alice/face-1a2b3c.png", { description: "a red head" });
+    fs.rmSync(path.join(dir, "alice"), { recursive: true, force: true });
+
+    expect(svc.delete("alice")).toBe(true);
+    expect(meta.get("characters/alice/face-1a2b3c.png")).toBeNull();
+  });
+
+  // A folder no row names may be the user's own pictures, so an id that names no
+  // character must not sweep the table.
+  it("an id that is neither a row nor a folder touches nothing", () => {
+    meta.set("characters/stranger/pic-1a2b3c.png", { description: "the user's own" });
+    expect(svc.delete("stranger")).toBe(false);
+    expect(meta.get("characters/stranger/pic-1a2b3c.png")?.description).toBe("the user's own");
+  });
+});
+
 describe("clone", () => {
   it("copies the row and the folder (photos and avatar go along) with the (copy) name", () => {
     characters.save({ id: "alice", name: "Alice", description: "a friend" });

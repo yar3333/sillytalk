@@ -148,14 +148,23 @@ export class PersonsService {
     fs.mkdirSync(PathHelper.personDir(person.id, this.personsRoot()), { recursive: true });
   }
 
-  // Deletes the persona's row and its folder (the avatar and everything else).
+  // Deletes the persona's row, its folder (the avatar and everything else) and the
+  // rows of the images table that described those pictures: the files go with the
+  // folder, so a picture that no longer exists must not stay in the catalog of
+  // known pictures (the same rule a deleted chat follows — without it the picture
+  // browser keeps a whole group of orphans whose persona is gone, and the
+  // planner keeps offering the photos she never showed here as face anchors).
   delete(id: string): boolean {
     if (!this.isValidId(id)) return false;
     const removed = this.db().prepare("DELETE FROM persons WHERE id = ?").run(id).changes > 0;
     const dir = PathHelper.personDir(id, this.personsRoot());
     const hadFolder = fs.existsSync(dir);
+    // Only a persona this app really knew (a row) or really held (a folder) clears
+    // the table: a folder no row names may be the user's own pictures.
+    if (!removed && !hadFolder) return false;
+    this.imageMeta?.removeUnder(`${PathHelper.imageIdOf(dir)}/`);
     if (hadFolder) fs.rmSync(dir, { recursive: true, force: true });
-    return removed || hadFolder;
+    return true;
   }
 
   // Gives the persona a new ID: the primary key of its row moves, and its

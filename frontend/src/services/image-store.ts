@@ -23,6 +23,16 @@ import { UiStore } from './ui-store';
 //
 // Note: the 📎 attachments (pendingImages) and the send/edit flow stay in
 // ChatStore — they are part of the message composition, not of generation.
+// What the picture editor is open for:
+//   message — one picture of one line of the open chat (the ✎ of a picture);
+//   library — one picture of the data folder, reached from the picture browser;
+//   new     — a picture that does not exist yet: the dialog has to be told the
+//             path it should live at, and Save creates it.
+export type PictureEditTarget =
+  | { kind: 'message'; messageId: string; image: string }
+  | { kind: 'library'; id: string }
+  | { kind: 'new' };
+
 @Injectable({ providedIn: 'root' })
 export class ImageStore {
   private api = inject(ApiService);
@@ -69,11 +79,14 @@ export class ImageStore {
         this.pictureRequest.set(false);
         lastChatId = id;
       }
-      // The picture editor belongs to one card: it closes with the chat it was
-      // opened in, or when its message is gone (a poll applying the chat keeps
-      // it open — the card is still there).
+      // The picture editor of a LINE belongs to one card: it closes with the chat
+      // it was opened in, or when its message is gone (a poll applying the chat
+      // keeps it open — the card is still there). The editor of a picture of the
+      // data folder belongs to no chat and stays open across a chat switch.
       const open = this.pictureEdit();
-      if (open && !chat?.messages.some((m) => m.id === open.messageId)) this.pictureEdit.set(null);
+      if (open?.kind === 'message' && !chat?.messages.some((m) => m.id === open.messageId)) {
+        this.pictureEdit.set(null);
+      }
       this.maintainPolling();
     });
   }
@@ -231,11 +244,23 @@ export class ImageStore {
   }
 
   // ---- the picture-editor dialog ----
-  // Which picture of which line is being edited (null — closed). The dialog
-  // lives in the app shell, so its target is a signal here; a row only opens it.
-  readonly pictureEdit = signal<{ messageId: string; image: string } | null>(null);
+  // WHICH picture the editor is open for. One dialog, three targets, because a
+  // picture can be reached three ways: from the ✎ of a line (a picture of a chat
+  // message — the line decides where its file lives), from a tile of the picture
+  // browser (a picture of the data folder that belongs to no line), or from the
+  // browser's "+ Add picture" (a picture that does not exist yet and has to be
+  // told where to live). The dialog reads its fields and writes its edits
+  // accordingly; everything else about it — the two stages of a picture, the
+  // reference set, the shape — is the same for all three.
+  readonly pictureEdit = signal<PictureEditTarget | null>(null);
   openPictureEdit(messageId: string, image: string): void {
-    this.pictureEdit.set({ messageId, image });
+    this.pictureEdit.set({ kind: 'message', messageId, image });
+  }
+  openLibraryPictureEdit(id: string): void {
+    this.pictureEdit.set({ kind: 'library', id });
+  }
+  openNewPictureEdit(): void {
+    this.pictureEdit.set({ kind: 'new' });
   }
   closePictureEdit(): void {
     this.pictureEdit.set(null);

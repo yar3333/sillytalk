@@ -140,6 +140,57 @@ describe("delete", () => {
   });
 });
 
+// The pictures of a persona are plain files of her folder whose ROWS live in the
+// one global images table. The folder going away turns those rows into orphans
+// the picture browser shows forever (a group whose owner is gone) and the picture
+// planner keeps offering as face anchors, so the delete clears them with the
+// folder — the same rule a deleted chat follows.
+describe("delete clears the images table", () => {
+  let meta: ImageMetaService;
+  let svc: PersonsService;
+
+  beforeEach(() => {
+    meta = new ImageMetaService(() => root);
+    svc = new PersonsService(() => dir, () => path.join(root, "catalogs.db"), meta);
+  });
+  afterEach(() => {
+    svc.close();
+    meta.close();
+  });
+
+  it("drops the rows of her pictures and leaves every other folder alone", () => {
+    svc.save({ id: "carol", name: "Carol", description: "" });
+    svc.save({ id: "carol-copy", name: "Copy", description: "" });
+    meta.set("users/carol/self-1a2b3c.png", { description: "her own photo" });
+    meta.set("users/carol/second-9f8e7d.png", { prompt: "a workshop" });
+    meta.set("users/carol-copy/self-222222.png", { description: "the copy's photo" });
+    meta.set("chats/room/a-boat-1a2b3c.png", { description: "the chat's own" });
+
+    expect(svc.delete("carol")).toBe(true);
+
+    expect(meta.get("users/carol/self-1a2b3c.png")).toBeNull();
+    expect(meta.get("users/carol/second-9f8e7d.png")).toBeNull();
+    // the prefix is a folder, not a substring
+    expect(meta.get("users/carol-copy/self-222222.png")?.description).toBe("the copy's photo");
+    expect(meta.get("chats/room/a-boat-1a2b3c.png")?.description).toBe("the chat's own");
+  });
+
+  it("clears the rows when only they are left (her files deleted by hand)", () => {
+    svc.save({ id: "carol", name: "Carol", description: "" });
+    meta.set("users/carol/self-1a2b3c.png", { description: "her own photo" });
+    fs.rmSync(path.join(dir, "carol"), { recursive: true, force: true });
+
+    expect(svc.delete("carol")).toBe(true);
+    expect(meta.get("users/carol/self-1a2b3c.png")).toBeNull();
+  });
+
+  it("an id that is neither a row nor a folder touches nothing", () => {
+    meta.set("users/stranger/pic-1a2b3c.png", { description: "the user's own" });
+    expect(svc.delete("stranger")).toBe(false);
+    expect(meta.get("users/stranger/pic-1a2b3c.png")?.description).toBe("the user's own");
+  });
+});
+
 describe("clone", () => {
   it("copies the row and the folder (the avatar goes along) with the (copy) name", () => {
     persons.save({ id: "me", name: "You", description: "engineer" });

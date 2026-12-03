@@ -2,6 +2,14 @@ import fs from "fs";
 import os from "os";
 import path from "path";
 import { ChatsService } from "../chats/ChatsService";
+import { Config } from "../configuration/Config";
+import { ConfigurationService } from "../configuration/ConfigurationService";
+import { ImageGenerationService } from "../image_generation/ImageGenerationService";
+import { ImageJob } from "../image_generation/ImageJob";
+import { ImageJobResult } from "../image_generation/ImageJobResult";
+import { Model } from "../configuration/Model";
+import { TextGenerationService } from "../text_generation/TextGenerationService";
+import { ImageGenerationRecord, PictureOrientation } from "../shared/ImageMeta";
 import { ImageMetaService } from "./ImageMetaService";
 import { PictureLibraryService } from "./PictureLibraryService";
 import { PathHelper } from "../shared/PathHelper";
@@ -23,12 +31,84 @@ function PNG(): string {
 let root: string;
 let meta: ImageMetaService;
 let chats: ChatsService;
+let generation: ReturnType<typeof makeFakeGeneration>;
 let library: PictureLibraryService;
 const open: { close(): void }[] = [];
 
 function track<T extends { close(): void }>(service: T): T {
   open.push(service);
   return service;
+}
+
+// The config of the whole app, with one model: the library's redraw asks it for
+// the English pass of a hand-written prompt and records its name in the row, so
+// the test needs a config that HAS a model — and must never read the real
+// config.json.
+class StubConfigurationService extends ConfigurationService {
+  loadConfig(): Config {
+    return {
+      listen: "127.0.0.1:3210",
+      llmModels: {
+        m1: { id: "m1", baseUrl: "http://127.0.0.1:1/v1", contextSize: 1000, supportsImages: false },
+      },
+      imageGenerators: [],
+    };
+  }
+}
+
+// What a job was started with, as plain data for the assertions.
+type StartedRun = {
+  id: string;
+  prompt: string;
+  refs: string[];
+  orientation?: PictureOrientation;
+  meta?: ImageGenerationRecord;
+};
+
+// A stand-in for the generator: the library's own redraw is the only thing here
+// that needs one, and a unit test must not wait for a ComfyUI server. The job
+// settles with the outcome a test chose and the run is recorded, so a test reads
+// back what the picture's row was turned into.
+function makeFakeGeneration() {
+  const runs: StartedRun[] = [];
+  const cancelled: string[] = [];
+  const english: string[] = [];
+  let outcome: ImageJobResult = { status: "ok" };
+  const fake = {
+    cancelJob: (id: string): boolean => {
+      cancelled.push(id);
+      return true;
+    },
+    startImageJob: (opts: {
+      id: string;
+      prompt: string;
+      refs: string[];
+      orientation?: PictureOrientation;
+      meta?: ImageGenerationRecord;
+    }): ImageJob => {
+      runs.push({
+        id: opts.id,
+        prompt: opts.prompt,
+        refs: opts.refs,
+        orientation: opts.orientation,
+        meta: opts.meta,
+      });
+      return { result: Promise.resolve(outcome), cancel: () => undefined };
+    },
+    ensureEnglishPrompt: async (_model: Model | null, prompt: string): Promise<string> => {
+      english.push(prompt);
+      return prompt;
+    },
+  };
+  return {
+    service: fake as unknown as ImageGenerationService,
+    runs,
+    cancelled,
+    english,
+    setOutcome: (value: ImageJobResult) => {
+      outcome = value;
+    },
+  };
 }
 
 // The file of a picture id, for the assertions about what is on disk.
@@ -47,7 +127,15 @@ beforeEach(() => {
   process.env.SILLYTALK_DATA_DIR = root;
   meta = track(new ImageMetaService(() => root));
   chats = track(new ChatsService(() => PathHelper.chatsDir(), meta));
-  library = new PictureLibraryService(meta, chats);
+  const configuration = new StubConfigurationService();
+  generation = makeFakeGeneration();
+  library = new PictureLibraryService(
+    meta,
+    chats,
+    generation.service,
+    new TextGenerationService(configuration),
+    configuration,
+  );
 });
 
 afterEach(() => {
@@ -688,5 +776,182 @@ describe("the facts the app records itself", () => {
     // a picture that is the only copy of its bytes carries no field at all
     const lonely = chats.saveImage(chat.id, PNG(), { nameHint: "a different boat" });
     expect(library.get(lonely)?.sameAs).toBeUndefined();
+  });
+});
+
+// A folder of a character, ready to take a picture. The library never creates a
+// folder (a picture in a folder nothing names belongs to nobody), so a test that
+// puts one there makes it first — exactly like the user, who adds a picture to a
+// folder that already exists.
+function characterFolder(id: string): string {
+  const dir = path.join(PathHelper.charactersDir(), id);
+  fs.mkdirSync(dir, { recursive: true });
+  return dir;
+}
+
+describe("creating a picture of the browser", () => {
+  it("writes the file where the user named it and records the words with it", () => {
+    characterFolder("alice");
+    const id = "characters/alice/a-harbour-at-dusk-1a2b3c.png";
+
+    const picture = library.create({
+      id,
+      data: PNG(),
+      description: "a harbour at dusk",
+      prompt: "a harbour at dusk, low sun",
+      refs: ["characters/alice/avatar.png"],
+      orientation: "landscape",
+    });
+
+    expect(fs.existsSync(fileOf(id))).toBe(true);
+    expect(picture).toMatchObject({ id, exists: true, description: "a harbour at dusk" });
+    expect(meta.get(id)).toMatchObject({
+      prompt: "a harbour at dusk, low sun",
+      refs: ["characters/alice/avatar.png"],
+      orientation: "landscape",
+      // a file the user put here AND a prompt he wrote: the prompt decides the
+      // story, so this is a draw he asked for, not an upload
+      source: "manual",
+      fileHash: expect.stringMatching(/^[0-9a-f]{64}$/),
+    });
+    // and the browser lists it like any other picture
+    expect(library.browse().some((p) => p.id === id)).toBe(true);
+  });
+
+  it("creates the record of a picture that is not drawn yet", () => {
+    characterFolder("alice");
+    const id = "characters/alice/a-picture-to-draw-1a2b3c.png";
+
+    const picture = library.create({ id, prompt: "a lighthouse in a storm" });
+
+    // no bytes: the record is what the redraw below will fill
+    expect(fs.existsSync(fileOf(id))).toBe(false);
+    expect(picture.exists).toBe(false);
+    expect(meta.get(id)).toMatchObject({ prompt: "a lighthouse in a storm", source: "manual" });
+  });
+
+  it("calls a picture with a file and no prompt an upload", () => {
+    characterFolder("alice");
+    library.create({ id: "characters/alice/a-plain-file-1a2b3c.png", data: PNG(), description: "just a file" });
+    expect(meta.get("characters/alice/a-plain-file-1a2b3c.png")).toMatchObject({ source: "upload" });
+  });
+
+  it("never overwrites and never invents a folder", () => {
+    const dir = characterFolder("alice");
+    const id = "characters/alice/taken-1a2b3c.png";
+    fs.writeFileSync(path.join(dir, "taken-1a2b3c.png"), "somebody else's picture");
+    expect(() => library.create({ id, data: PNG() })).toThrow(/already a file/);
+
+    expect(() => library.create({ id: "characters/nobody/a-picture-1a2b3c.png", data: PNG() })).toThrow(
+      /does not exist/,
+    );
+    // an id outside the folders pictures live in, or not a picture at all
+    expect(() => library.create({ id: "config.json", data: PNG() })).toThrow(/not a picture path/);
+    expect(() => library.create({ id: "characters/alice/notes.txt", data: PNG() })).toThrow(/not a picture path/);
+  });
+
+  it("refuses a picture that would say nothing at all", () => {
+    characterFolder("alice");
+    expect(() => library.create({ id: "characters/alice/an-empty-record-1a2b3c.png" })).toThrow(
+      /a file, a description or a prompt/,
+    );
+    expect(meta.get("characters/alice/an-empty-record-1a2b3c.png")).toBeNull();
+  });
+});
+
+describe("drawing a picture again from its own row", () => {
+  it("runs the prompt, the references and the shape the row holds into the same id", async () => {
+    const chat = chats.create(["a"], "me");
+    const id = chats.saveImage(chat.id, PNG(), { nameHint: "a boat" });
+    meta.set(id, {
+      prompt: "a boat at anchor, dusk",
+      refs: ["characters/alice/avatar.png"],
+      orientation: "portrait",
+    });
+
+    await library.regenerate(id);
+
+    expect(generation.runs).toHaveLength(1);
+    expect(generation.runs[0]).toMatchObject({
+      id,
+      prompt: "a boat at anchor, dusk",
+      refs: ["characters/alice/avatar.png"],
+      orientation: "portrait",
+    });
+    // the row records who wrote the prompt, the same way a chat picture does
+    expect(generation.runs[0]!.meta).toMatchObject({ prompt: "a boat at anchor, dusk", model: "m1" });
+  });
+
+  it("draws the prompt the dialog is holding, not the stored one", async () => {
+    const chat = chats.create(["a"], "me");
+    const id = chats.saveImage(chat.id, PNG(), { nameHint: "a boat" });
+    meta.set(id, { prompt: "the old words" });
+
+    await library.regenerate(id, "a blue fox");
+
+    expect(generation.runs[0]!.prompt).toBe("a blue fox");
+  });
+
+  it("refuses a picture with nothing to draw from and starts no job", () => {
+    const chat = chats.create(["a"], "me");
+    const id = chats.saveImage(chat.id, PNG(), { nameHint: "a boat" });
+    meta.set(id, { description: "a boat, no prompt anywhere" });
+
+    return expect(library.regenerate(id)).rejects.toThrow(/no prompt to draw from/);
+  });
+
+  it("says why the generator refused the draw", () => {
+    const chat = chats.create(["a"], "me");
+    const id = chats.saveImage(chat.id, PNG(), { nameHint: "a boat" });
+    meta.set(id, { prompt: "a boat at anchor" });
+    generation.setOutcome({ status: "failed", error: "the server has no such model", hadOld: true });
+
+    return expect(library.regenerate(id)).rejects.toThrow(/no such model/);
+  });
+
+  it("cancels a draw already running for the picture — one job per picture", async () => {
+    const chat = chats.create(["a"], "me");
+    const id = chats.saveImage(chat.id, PNG(), { nameHint: "a boat" });
+    meta.set(id, { prompt: "a boat at anchor" });
+
+    await library.regenerate(id);
+
+    expect(generation.cancelled).toEqual([id]);
+  });
+});
+
+describe("what a picture IS (generated / just a file)", () => {
+  it("drops the whole generation block when the user says it is just a file", () => {
+    const chat = chats.create(["a"], "me");
+    const id = chats.saveImage(chat.id, PNG(), { nameHint: "a boat" });
+    meta.set(id, {
+      description: "a boat at anchor",
+      prompt: "a boat at anchor, dusk",
+      refs: ["characters/alice/avatar.png"],
+      source: "manual",
+      generator: "comfyui:8188/qwen",
+      orientation: "portrait",
+    });
+
+    const picture = library.edit(id, { kind: "file" });
+
+    // the words the user wrote stay; what the picture claims about being drawn
+    // goes — or the prompt would come back on the next read
+    expect(picture).toMatchObject({ description: "a boat at anchor", exists: true });
+    expect(meta.get(id)).toMatchObject({ description: "a boat at anchor" });
+    expect(meta.get(id)).not.toHaveProperty("prompt");
+    expect(meta.get(id)).not.toHaveProperty("refs");
+    expect(meta.get(id)).not.toHaveProperty("generator");
+    expect(meta.get(id)).not.toHaveProperty("orientation");
+  });
+
+  it("gives a picture that had no source one, when the user calls it generated", () => {
+    const chat = chats.create(["a"], "me");
+    const id = chats.saveImage(chat.id, PNG(), { nameHint: "a boat" });
+    meta.set(id, { description: "a boat at anchor" });
+
+    library.edit(id, { kind: "generated", prompt: "a boat at anchor, dusk", orientation: "landscape" });
+
+    expect(meta.get(id)).toMatchObject({ prompt: "a boat at anchor, dusk", source: "manual", orientation: "landscape" });
   });
 });

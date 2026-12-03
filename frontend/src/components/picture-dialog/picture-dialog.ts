@@ -1,18 +1,28 @@
 import { Component, OnInit, computed, inject, signal } from '@angular/core';
+import { FormsModule } from '@angular/forms';
 import { ApiService, ChatMessage, ComfyUiOrientation, Picture } from '../../services/api';
 import { ChatStore } from '../../services/chat-store';
-import { ImageStore } from '../../services/image-store';
+import { ImageStore, PictureEditTarget } from '../../services/image-store';
+import { PictureLibraryStore } from '../../services/picture-library-store';
 import { UiStore } from '../../services/ui-store';
 
-// The picture editor — one dialog for everything ONE picture says about itself.
-// A line may show several pictures, so the dialog is opened for a picture id
-// (ImageStore.pictureEdit) and edits that picture's row, not the line. A picture
-// is one of two things:
+// The picture editor — one dialog for everything ONE picture says about itself,
+// whichever way it was reached: the ✎ of a line of a chat, a tile of the picture
+// browser, or the browser's "+ Add picture". ImageStore.pictureEdit says WHICH
+// picture it means (see PictureEditTarget), and the dialog is a thin view over the
+// stores: a picture of a line is saved through the chat, a picture of the data
+// folder through the images table, a new one is created there.
+//
+// A picture is one of two things:
 //   "generated" — a picture drawn by the app: the prompt it is redrawn from
 //                 (with two LLM helpers: turn the description into a prompt plus
 //                 the reference set, or translate + tune the typed text);
 //   "from a file" — a picture of the data folder (picked by its id from the
 //                 catalog) or a file from disk; it has no prompt.
+// A NEW picture is asked for both at once — the file may come with it, and the
+// prompt may arrive before the pixels do (a record with a prompt and no file is a
+// picture the user means to draw, and Regenerate is what draws it).
+//
 // Both kinds carry a description (what is on the picture), written by the user or
 // by one of two model calls: from the conversation, or from the picture itself.
 // The two fields are the two stages a picture is planned in and they read in that
@@ -25,10 +35,9 @@ import { UiStore } from '../../services/ui-store';
 // (one of the data folder, or a file of the disk the app files first) goes in.
 // An edit of the set is an edit of what the prompt says, so it saves with it.
 //
-// The dialog only EDITS the picture: saving never generates anything — redrawing
-// is the ↻ button of the picture, as before. The target comes from
-// ImageStore.pictureEdit (the row opens the dialog), so the dialog is a thin
-// view over the stores.
+// The dialog EDITS the picture and, on its own button, DRAWS it again from the
+// prompt it holds. Saving never generates: the two are separate clicks, because a
+// user fixes a caption far more often than he re-runs a minute of GPU work.
 
 // The same pictures in the same order — the order matters: the prompt names them
 // by their slot, <image1> for the first of them, <image2> for the second.
@@ -42,38 +51,57 @@ const ORIENTATIONS: ComfyUiOrientation[] = ['square', 'portrait', 'landscape'];
 
 @Component({
   selector: 'app-picture-dialog',
+  imports: [FormsModule],
   template: `
     <div class="dialog-body" data-testid="picture-dialog">
-      @if (message()) {
-        <div class="preview">
-          <img [src]="previewUrl()" alt="" />
+      @if (missing()) {
+        <div class="dialog-hint">
+          {{ missing() }}
+          <div class="dialog-actions">
+            <span class="spacer"></span>
+            <button class="btn" data-testid="picture-cancel" (click)="cancel()">Close</button>
+          </div>
         </div>
+      } @else {
+        @if (previewUrl()) {
+          <div class="preview">
+            <img [src]="previewUrl()" alt="" />
+          </div>
+        } @else if (isLibrary() && !exists()) {
+          <div class="preview preview-gone">This file is no longer in the data folder.</div>
+        } @else if (isNew()) {
+          <div class="preview preview-gone">
+            Nothing here yet — pick a file, or write the prompt and let the generator draw it.
+          </div>
+        }
         @if (pickedName()) {
           <div class="dialog-hint">From disk: {{ pickedName() }}</div>
         }
 
-        <div class="kinds">
-          <label class="kind" [class.on]="kind() === 'generated'">
-            <input
-              type="radio"
-              name="picture-kind"
-              data-testid="picture-kind-generated"
-              [checked]="kind() === 'generated'"
-              (change)="setKind('generated')"
-            />
-            Generated
-          </label>
-          <label class="kind" [class.on]="kind() === 'file'">
-            <input
-              type="radio"
-              name="picture-kind"
-              data-testid="picture-kind-file"
-              [checked]="kind() === 'file'"
-              (change)="setKind('file')"
-            />
-            From a file
-          </label>
-        </div>
+        @if (isMessage()) {
+          <div class="kinds">
+            <label class="kind" [class.on]="kind() === 'generated'">
+              <input
+                type="radio"
+                name="picture-kind"
+                data-testid="picture-kind-generated"
+                [checked]="kind() === 'generated'"
+                (change)="setKind('generated')"
+              />
+              Generated
+            </label>
+            <label class="kind" [class.on]="kind() === 'file'">
+              <input
+                type="radio"
+                name="picture-kind"
+                data-testid="picture-kind-file"
+                [checked]="kind() === 'file'"
+                (change)="setKind('file')"
+              />
+              From a file
+            </label>
+          </div>
+        }
 
         <!-- The description comes first: it is what the picture says about itself
              (the caption under it, the sentence a model without vision is told
@@ -90,21 +118,27 @@ const ORIENTATIONS: ComfyUiOrientation[] = ['square', 'portrait', 'landscape'];
           ></textarea>
         </label>
         <div class="row-actions">
-          <button
-            class="btn"
-            data-testid="picture-description-from-chat"
-            [disabled]="busy() !== null"
-            (click)="descriptionFromChat()"
-            title="Let the model say what the next picture of this conversation should show"
-          >
-            {{ busy() === 'describeChat' ? 'Thinking…' : 'From the chat' }}
-          </button>
+          @if (canUseChat() && !isLibrary()) {
+            <button
+              class="btn"
+              data-testid="picture-description-from-chat"
+              [disabled]="busy() !== null"
+              (click)="descriptionFromChat()"
+              title="Let the model say what the next picture of this conversation should show"
+            >
+              {{ busy() === 'describeChat' ? 'Thinking…' : 'From the chat' }}
+            </button>
+          }
           <button
             class="btn"
             data-testid="picture-describe"
-            [disabled]="busy() !== null"
+            [disabled]="busy() !== null || !canDescribe()"
+            [title]="
+              canDescribe()
+                ? 'Let the model look at this picture and say what is on it'
+                : 'Open a chat first — its vision model describes the picture'
+            "
             (click)="describe()"
-            title="Let the model look at this picture and say what is on it"
           >
             {{ busy() === 'describeImage' ? 'Looking…' : 'Describe the picture' }}
           </button>
@@ -114,7 +148,7 @@ const ORIENTATIONS: ComfyUiOrientation[] = ['square', 'portrait', 'landscape'];
           picture" looks at the picture itself. Both only fill this field — Save is still the write.
         </div>
 
-        @if (kind() === 'generated') {
+        @if (showsPrompt()) {
           <label class="field col">
             <span>Prompt</span>
             <textarea
@@ -146,10 +180,10 @@ const ORIENTATIONS: ComfyUiOrientation[] = ['square', 'portrait', 'landscape'];
             </button>
           </div>
           <div class="dialog-hint">
-            The picture is redrawn from this prompt by the ↻ button on the card, and again
-            afterwards whenever the card is regenerated. A reference picture is named inside the
-            prompt by a tag — &lt;image1&gt; is the first picture of the reference set below,
-            &lt;image2&gt; the second — so a clause can say what it draws from which.
+            The picture is redrawn from this prompt by the "Draw it again" button below (and by the
+            ↻ of its card in a chat). A reference picture is named inside the prompt by a tag —
+            &lt;image1&gt; is the first picture of the reference set below, &lt;image2&gt; the
+            second — so a clause can say what it draws from which.
           </div>
           <!-- The shape is the picture's own, not the generator's: "Prompt and
                references" picks it from what the description shows and the user
@@ -215,12 +249,13 @@ const ORIENTATIONS: ComfyUiOrientation[] = ['square', 'portrait', 'landscape'];
           </div>
           <div class="dialog-hint">
             The prompt names these pictures in this order (&lt;image1&gt; is the first of them,
-            &lt;image2&gt; the second),
-            so they are saved with it — a redraw keeps the same faces. Taking one out changes only
-            this picture; a picture added from disk is saved into this chat's folder and reused
-            when you already have exactly that one.
+            &lt;image2&gt; the second), so they are saved with it — a redraw keeps the same faces.
+            Taking one out changes only this picture; a picture added from disk is saved into this
+            chat's folder and reused when you already have exactly that one.
           </div>
-        } @else {
+        }
+
+        @if (isMessage() && kind() === 'file') {
           <label class="field">
             <span>Picture</span>
             <select class="grow" data-testid="picture-id" (change)="setChosen($event)">
@@ -246,15 +281,128 @@ const ORIENTATIONS: ComfyUiOrientation[] = ['square', 'portrait', 'landscape'];
           </div>
         }
 
+        <!-- The ID of a picture is the path of its file, so this field is not a
+             label: for a picture that exists it is the Rename action (the file
+             moves and every line that shows the picture follows it), for a new one
+             it is where the picture is going to live. A rename never overwrites and
+             never creates a folder; a new picture goes into a folder that is
+             already one of ours. -->
+        @if (isLibrary() || isNew()) {
+          <div class="field col">
+            <span>{{ isNew() ? 'Where to put it (the path of the file)' : 'ID (the path of the file)' }}</span>
+            <div class="id-row">
+              <input
+                class="grow"
+                type="text"
+                spellcheck="false"
+                data-testid="picture-id-input"
+                [placeholder]="isNew() ? 'characters/alice/my-picture.png' : ''"
+                [value]="idField()"
+                (input)="setIdField($event)"
+              />
+              @if (isLibrary()) {
+                <button
+                  class="btn"
+                  data-testid="picture-rename"
+                  [disabled]="!idChanged()"
+                  (click)="rename()">Rename</button>
+              }
+            </div>
+          </div>
+          <div class="dialog-hint">
+            @if (isNew()) {
+              The folder must already be one of the app's picture folders — a character's, a
+              persona's, a chat's — and the name must be free. Pick a file for it below, or leave
+              the file away and let the prompt draw it.
+            } @else {
+              Renaming moves the file — the chat cards and the reference lists that name it follow
+              the new path. It never overwrites a picture and never creates a folder, so the new
+              name must be free and its folder must already exist.
+            }
+            @if (isLibrary()) {
+              <div class="used-by" data-testid="picture-used-by">
+                Used as a reference by {{ usedBy() }} other picture(s).
+              </div>
+              @if (!exists()) {
+                <div class="orphan">
+                  @if (prompt()) {
+                    Nothing is drawn at this path yet — the record of a picture waiting for its
+                    generator. "Draw it again" puts the file there.
+                  } @else {
+                    This file is gone: what is left is the record of the picture. Renaming moves
+                    the record — point it at a file that is already there and the record attaches
+                    to it, which is how a description comes back to a picture renamed outside the
+                    app. "Forget record" drops it for good.
+                  }
+                </div>
+              }
+            }
+          </div>
+        }
+
+        @if (isNew()) {
+          <div class="row-actions">
+            <label class="btn file-pick" title="A file for the new picture (optional — the prompt can draw it instead)">
+              {{ pickedName() ? 'Another file…' : 'A file for it…' }}
+              <input type="file" hidden accept="image/*" data-testid="picture-file" (change)="onPickFile($event)" />
+            </label>
+            @if (pickedName()) {
+              <button class="btn" (click)="clearPick()">Without a file</button>
+            }
+          </div>
+        }
+
         <div class="dialog-actions">
+          @if (canDraw()) {
+            <button
+              class="btn draw"
+              data-testid="picture-regenerate"
+              [disabled]="busy() !== null || drawing() || saving()"
+              title="Draw this picture again from the prompt above"
+              (click)="regenerate()"
+            >
+              {{ drawing() ? 'Drawing…' : 'Draw it again' }}
+            </button>
+          }
+          @if (isLibrary()) {
+            @if (exists()) {
+              <!-- The two halves of a removal, each armed by a second click: the
+                   file goes and the words stay, or the record of a picture whose
+                   file is already gone goes for good. -->
+              <button
+                class="btn danger"
+                data-testid="picture-delete-file"
+                [class.armed]="fileArmed()"
+                title="Remove this file from disk. What the app knows about the picture — its description, prompt and references — stays (click again to confirm)"
+                (click)="deleteFile()"
+              >
+                {{ fileArmed() ? 'Click again to delete' : 'Delete file' }}
+              </button>
+            } @else {
+              <button
+                class="btn danger"
+                data-testid="picture-forget"
+                [class.armed]="forgetArmed()"
+                title="Drop this record for good — the file is already gone (click again to confirm)"
+                (click)="forget()"
+              >
+                {{ forgetArmed() ? 'Click again to forget' : 'Forget record' }}
+              </button>
+            }
+          }
           <span class="spacer"></span>
-          <button class="btn" data-testid="picture-cancel" (click)="cancel()">Cancel</button>
-          <button class="btn primary" data-testid="picture-save" [disabled]="saving()" (click)="save()">
-            {{ saving() ? 'Saving…' : 'Save' }}
+          <button class="btn" data-testid="picture-cancel" (click)="cancel()">
+            {{ isNew() ? 'Cancel' : 'Close' }}
+          </button>
+          <button
+            class="btn primary"
+            data-testid="picture-save"
+            [disabled]="saving() || drawing()"
+            (click)="save()"
+          >
+            {{ saving() ? 'Saving…' : isNew() ? 'Create' : 'Save' }}
           </button>
         </div>
-      } @else {
-        <div class="dialog-hint">The message is gone.</div>
       }
     </div>
   `,
@@ -264,16 +412,40 @@ export class PictureDialog implements OnInit {
   private api = inject(ApiService);
   private chatStore = inject(ChatStore);
   private imageStore = inject(ImageStore);
+  private library = inject(PictureLibraryStore);
   private ui = inject(UiStore);
 
-  // The card being edited (null — it disappeared while the dialog was open).
+  // What this dialog was opened for, fixed when it is created: the component is
+  // built per opening (the shell wraps it in an @if), so the target never changes
+  // under it — except when a NEW picture is created and the dialog goes on
+  // editing the picture it just made.
+  private target!: PictureEditTarget;
+  // The id of the picture being edited ('' for a new one, which has no path
+  // until it is created). A signal, because creating and renaming both move it.
+  readonly currentId = signal('');
+  // The card being edited (a message target; null — it disappeared).
   readonly message = signal<ChatMessage | null>(null);
+  // The row of the picture, read from the browser's catalog — so it follows every
+  // refresh the store does (a draw, a deleted file, a rename) without this dialog
+  // having to remember to update it. The FIELDS are not read from it after the
+  // dialog opened: what the user typed is not the row's to throw away.
+  readonly row = computed<Picture | null>(() => {
+    const id = this.currentId();
+    return id ? this.library.find(id) : null;
+  });
+  // Why the dialog has nothing to edit (the line is gone, the picture vanished).
+  readonly missing = signal('');
+  // The kind of the target, read out of `target` when the dialog was created and
+  // moved only by Create (a new picture becomes a picture of the folder). A
+  // signal rather than a computed of `target`, because `target` is a plain field
+  // the dialog itself re-points there.
+  private readonly targetKind = signal<'message' | 'library' | 'new'>('new');
 
   readonly kind = signal<'generated' | 'file'>('generated');
   readonly prompt = signal('');
   readonly description = signal('');
   // The shape this picture is drawn in — its own, picked by "Prompt and
-  // references" and correctable here; the ↻ redraw reuses it.
+  // references" and correctable here; a redraw reuses it.
   readonly orientation = signal<ComfyUiOrientation>('square');
   readonly orientations = ORIENTATIONS;
   // The pictures the prompt names in order ("the first one is <image1>
@@ -292,13 +464,24 @@ export class PictureDialog implements OnInit {
   readonly chosenId = signal('');
   readonly pickedData = signal('');
   readonly pickedName = signal('');
+  // The path of the picture: the ID field of a picture that exists (its Rename
+  // action) or the destination of a new one.
+  readonly idField = signal('');
   // A reference file from disk is uploaded before it joins the set (it needs an
   // id of the data folder to be named by a prompt), so the button says so.
   readonly refBusy = signal(false);
-  // Which LLM helper is running (the buttons say what they are doing) and the
-  // save in flight.
+  // Which LLM helper is running (the buttons say what they are doing), the save
+  // in flight and the draw in flight (the generator call of this dialog waits).
   readonly busy = signal<'describeChat' | 'describeImage' | 'prompt' | 'tune' | null>(null);
   readonly saving = signal(false);
+  readonly drawing = signal(false);
+  // Bumped when the file under the picture changed (a draw, a repoint), so the
+  // preview is read again instead of showing the cached bytes of the same path.
+  private readonly revision = signal(0);
+
+  readonly isMessage = computed(() => this.targetKind() === 'message');
+  readonly isLibrary = computed(() => this.targetKind() === 'library');
+  readonly isNew = computed(() => this.targetKind() === 'new');
 
   // The options of the id pick: the catalog, with the card's own picture first
   // when it is not in it (a picture the walk did not reach, for instance).
@@ -309,33 +492,65 @@ export class PictureDialog implements OnInit {
   });
 
   // What may still be added to the reference set: the pictures whose file is
-  // really there (a job cannot read an orphan row), never the card's own
-  // picture, never one the set already names.
+  // really there (a job cannot read an orphan row), never the picture's own
+  // file, never one the set already names.
   readonly refOptions = computed<Picture[]>(() => {
     const taken = new Set(this.refs());
-    const own = this.imageId();
+    const own = this.pictureId();
     return this.catalog().filter((p) => p.exists && p.id !== own && !taken.has(p.id));
   });
 
   ngOnInit(): void {
     const target = this.imageStore.pictureEdit();
-    const msg = this.chatStore.chat()?.messages.find((m) => m.id === target?.messageId) ?? null;
-    this.message.set(msg);
-    if (!msg || !target) return;
-    // The dialog edits ONE picture of a line, and what it can say about it is
-    // that picture's row of the images table — the line may show several, so
-    // `pictures` keyed by id is the only place their facts are kept apart.
-    const facts = msg.pictures?.[target.image];
-    const generation = facts?.generation;
-    const generated = generation?.prompt !== undefined || (generation?.source !== undefined && generation.source !== 'upload');
-    this.kind.set(generated ? 'generated' : 'file');
-    this.prompt.set(generation?.prompt ?? '');
-    this.orientation.set(generation?.orientation ?? 'square');
-    this.refs.set(generation?.refs ?? []);
-    this.initialRefs = [...this.refs()];
-    this.description.set(facts?.description ?? '');
-    this.chosenId.set(target.image);
+    this.target = target ?? { kind: 'new' };
+    this.targetKind.set(this.target.kind);
+    if (this.target.kind === 'message') {
+      const msg = this.chatStore.chat()?.messages.find((m) => m.id === this.targetMessageId()) ?? null;
+      this.message.set(msg);
+      if (!msg) {
+        this.missing.set('The message is gone.');
+        return;
+      }
+      // The dialog edits ONE picture of a line, and what it can say about it is
+      // that picture's row of the images table — the line may show several, so
+      // `pictures` keyed by id is the only place their facts are kept apart.
+      const facts = msg.pictures?.[this.targetImage()];
+      const generation = facts?.generation;
+      const generated =
+        generation?.prompt !== undefined || (generation?.source !== undefined && generation.source !== 'upload');
+      this.kind.set(generated ? 'generated' : 'file');
+      this.prompt.set(generation?.prompt ?? '');
+      this.orientation.set(generation?.orientation ?? 'square');
+      this.refs.set(generation?.refs ?? []);
+      this.initialRefs = [...this.refs()];
+      this.description.set(facts?.description ?? '');
+      this.chosenId.set(this.targetImage());
+      this.currentId.set(this.targetImage());
+      this.idField.set(this.targetImage());
+    } else if (this.target.kind === 'library') {
+      this.currentId.set(this.target.id);
+      const row = this.library.find(this.target.id);
+      if (!row) {
+        this.missing.set('This picture is no longer in the data folder.');
+        return;
+      }
+      this.kind.set(row.prompt !== undefined || (row.source !== undefined && row.source !== 'upload') ? 'generated' : 'file');
+      this.prompt.set(row.prompt ?? '');
+      this.orientation.set(row.orientation ?? 'square');
+      this.refs.set(row.refs ?? []);
+      this.description.set(row.description ?? '');
+      this.idField.set(row.id);
+    }
+    // A new picture starts empty: the user names where it goes and says what it
+    // is — a file, a prompt, or both.
     this.readCatalog();
+  }
+
+  private targetMessageId(): string {
+    return this.target.kind === 'message' ? this.target.messageId : '';
+  }
+  private targetImage(): string {
+    return this.target.kind === 'message' ? this.target.image : '';
   }
 
   // The catalog of the data folder, for both picks (the picture a "from a file"
@@ -350,20 +565,69 @@ export class PictureDialog implements OnInit {
       .finally(() => this.catalogLoading.set(false));
   }
 
-  private imageId(): string {
-    return this.imageStore.pictureEdit()?.image ?? '';
+  // The file this dialog's picture is now addressed by ("" for a new one, which
+  // has no path until it is created).
+  private pictureId(): string {
+    return this.currentId();
   }
 
-  // What the preview shows: the card's picture, the id chosen from the catalog
-  // or the file picked from disk — whichever the current kind would save.
+  // Does this picture have a file under it? A record with a prompt and none is a
+  // picture waiting to be drawn, and the dialog says so rather than showing a
+  // broken image.
+  exists(): boolean {
+    if (this.target.kind === 'library') return this.row()?.exists ?? false;
+    return this.target.kind === 'message';
+  }
+
+  // What the preview shows: the picked file, the id chosen from the catalog, or
+  // the picture's own file — whichever the current kind would save.
   previewUrl(): string {
     if (this.kind() === 'file') {
       const picked = this.pickedData();
       if (picked) return picked;
       const chosen = this.chosenId();
-      if (chosen) return this.api.mediaUrl(chosen);
+      if (chosen) return this.media(chosen);
     }
-    return this.api.mediaUrl(this.imageId());
+    if (this.isNew()) return this.pickedData();
+    const id = this.pictureId();
+    return id && this.exists() ? this.media(id) : '';
+  }
+
+  // The media URL of a picture, with the dialog's own revision in it: a draw
+  // writes NEW bytes at the SAME path, and without the extra parameter the
+  // browser would happily show the picture it already has.
+  private media(id: string): string {
+    const base = this.api.mediaUrl(id);
+    return `${base}${base.includes('?') ? '&' : '?'}rev=${this.revision()}`;
+  }
+
+  // The prompt block is the picture's way to be drawn and redrawn. A picture of
+  // a line that says it is "just a file" has none; every other picture shows it,
+  // including one the app planned on its own — its prompt is the planner's, but
+  // it is still the sentence that would draw this picture, and the user is
+  // allowed to disagree with it.
+  showsPrompt(): boolean {
+    if (this.isMessage()) return this.kind() === 'generated';
+    return true;
+  }
+
+  // The chat the helpers talk to: the open one. "From the chat" plans the NEXT
+  // picture of a conversation, so it belongs to a line of one (or to a picture
+  // the user is adding while a chat is open) — never to a picture of the data
+  // folder that no conversation owns.
+  canUseChat(): boolean {
+    return !!this.chatStore.chat();
+  }
+
+  canDescribe(): boolean {
+    if (!this.canUseChat()) return false;
+    // there has to be something to look at: the picked file or a real picture
+    return !!this.previewUrl();
+  }
+
+  // The picture can be drawn again when it has a prompt and a place to write to.
+  canDraw(): boolean {
+    return !this.isNew() && this.prompt().trim() !== '';
   }
 
   setKind(kind: 'generated' | 'file'): void {
@@ -381,6 +645,9 @@ export class PictureDialog implements OnInit {
   }
   setChosen(e: Event): void {
     this.chosenId.set((e.target as HTMLSelectElement).value);
+  }
+  setIdField(e: Event): void {
+    this.idField.set((e.target as HTMLInputElement).value);
   }
   thumb(id: string): string {
     return this.api.mediaUrl(id);
@@ -464,11 +731,10 @@ export class PictureDialog implements OnInit {
   // waits for the user, who may rewrite it before asking for the prompt.
   descriptionFromChat(): void {
     const chat = this.chatStore.chat();
-    const target = this.imageStore.pictureEdit();
-    if (!chat || !target) return;
+    if (!chat) return;
     this.busy.set('describeChat');
     this.api
-      .describePictureFromChat(chat.id, target.messageId)
+      .describePictureFromChat(chat.id, this.isMessage() ? this.targetMessageId() : undefined)
       .then((res) => this.description.set(res.description))
       .catch((e) => this.ui.error.set(String((e as Error).message)))
       .finally(() => this.busy.set(null));
@@ -481,12 +747,11 @@ export class PictureDialog implements OnInit {
   // answer never does, it binds them to their own pictures instead.
   promptFromDescription(): void {
     const chat = this.chatStore.chat();
-    const target = this.imageStore.pictureEdit();
     const text = this.description().trim();
-    if (!chat || !target || !text) return;
+    if (!chat || !text) return;
     this.busy.set('prompt');
     this.api
-      .composePromptFromDescription(chat.id, text, target.messageId)
+      .composePromptFromDescription(chat.id, text, this.isMessage() ? this.targetMessageId() : undefined)
       .then((res) => {
         this.prompt.set(res.prompt);
         this.refs.set(res.refs ?? []);
@@ -516,7 +781,7 @@ export class PictureDialog implements OnInit {
     const chat = this.chatStore.chat();
     if (!chat) return;
     const data = this.kind() === 'file' ? this.pickedData() : '';
-    const image = data ? '' : this.kind() === 'file' ? this.chosenId() : this.imageId();
+    const image = data ? '' : this.kind() === 'file' ? this.chosenId() : this.pictureId();
     if (!data && !image) {
       this.ui.error.set('Choose a picture first');
       return;
@@ -529,9 +794,36 @@ export class PictureDialog implements OnInit {
       .finally(() => this.busy.set(null));
   }
 
+  // How many pictures name this one in their reference set — the server counts
+  // them on every read; the dialog only says the number, and it is what tells the
+  // user whether a rename has followers.
+  usedBy(): number {
+    return this.row()?.referencedBy ?? 0;
+  }
+
+  idChanged(): boolean {
+    const current = this.pictureId();
+    return !!current && this.idField().trim() !== '' && this.idField().trim() !== current;
+  }
+
   save(): void {
+    if (this.isNew()) {
+      this.create();
+      return;
+    }
+    if (this.isLibrary()) {
+      this.saveLibraryPicture();
+      return;
+    }
+    this.saveMessagePicture();
+  }
+
+  // The picture of a line: what the dialog changed goes to the chat (a file
+  // picked from disk first becomes a picture of the app's folders — see
+  // ImageStore.savePictureEdit).
+  private saveMessagePicture(): void {
     const target = this.imageStore.pictureEdit();
-    if (!target) return;
+    if (target?.kind !== 'message') return;
     this.saving.set(true);
     void this.imageStore
       .savePictureEdit(target.messageId, target.image, {
@@ -552,7 +844,168 @@ export class PictureDialog implements OnInit {
       });
   }
 
+  // The picture of the data folder: the row is written where it lives, and the
+  // dialog stays open — the user may want to draw it next. The answer is the row
+  // as the server now holds it, which becomes the clean state of the form.
+  private saveLibraryPicture(): void {
+    const id = this.pictureId();
+    this.saving.set(true);
+    void this.library
+      .savePicture(id, {
+        description: this.description(),
+        prompt: this.prompt(),
+        refs: this.refs(),
+        orientation: this.orientation(),
+        kind: this.kind(),
+      })
+      .then(() => {
+        this.saving.set(false);
+        // the store replaced the row in its catalog, so `row()` followed it there
+      });
+  }
+
+  // A new picture: created at the path the user wrote, with the file he picked
+  // (if any) and the words he gave it. The dialog does not close — it goes on
+  // editing the picture it just made, which is what makes "Create, then draw it"
+  // one continuous action instead of two dialogs.
+  private create(): void {
+    const id = this.idField().trim();
+    if (!id) {
+      this.ui.error.set('Say where the picture should live — a path inside one of the data folders');
+      return;
+    }
+    this.saving.set(true);
+    void this.library
+      .createPicture({
+        id,
+        ...(this.pickedData() ? { data: this.pickedData() } : {}),
+        description: this.description(),
+        prompt: this.prompt(),
+        refs: this.refs(),
+        orientation: this.orientation(),
+      })
+      .then((picture) => {
+        this.saving.set(false);
+        if (!picture) return;
+        this.clearPick();
+        // From now on this is an ordinary picture of the folder: the ID field
+        // gets its Rename, the actions get their two halves of a removal, and
+        // Cancel is a Close.
+        this.target = { kind: 'library', id: picture.id };
+        this.targetKind.set('library');
+        this.imageStore.pictureEdit.set(this.target);
+        this.currentId.set(picture.id);
+        this.idField.set(picture.id);
+        this.revision.update((n) => n + 1);
+        this.readCatalog();
+      });
+  }
+
+  // Renaming moves the file, not the words: the fields keep what is typed (an
+  // unsaved caption stays unsaved over the rename) and the dialog follows the new
+  // id.
+  rename(): void {
+    const id = this.pictureId();
+    void this.library.renamePicture(id, this.idField().trim()).then((picture) => {
+      if (!picture) return;
+      this.target = { kind: 'library', id: picture.id };
+      this.targetKind.set('library');
+      this.imageStore.pictureEdit.set(this.target);
+      this.currentId.set(picture.id);
+      this.idField.set(picture.id);
+      this.revision.update((n) => n + 1);
+      this.readCatalog();
+    });
+  }
+
+  // "Draw it again": the prompt the dialog is holding — not the one the row still
+  // holds, because the user may have just rewritten it. A picture of a line goes
+  // through the chat (the card gets its pending placeholder and the polling turns
+  // it into the new picture); a picture of the folder is drawn by the library,
+  // which waits for the generator and says why a draw did not happen.
+  regenerate(): void {
+    const prompt = this.prompt().trim();
+    if (!prompt) return;
+    if (this.isMessage()) {
+      const target = this.imageStore.pictureEdit();
+      if (target?.kind !== 'message') return;
+      void this.imageStore.regenerateImage(target.messageId, target.image, prompt).then(() => {
+        this.revision.update((n) => n + 1);
+      });
+      return;
+    }
+    const id = this.pictureId();
+    this.drawing.set(true);
+    void this.library.regeneratePicture(id, prompt).then((picture) => {
+      this.drawing.set(false);
+      if (picture) this.revision.update((n) => n + 1);
+    });
+  }
+
+  // The two-click confirm of the two things here that cannot be undone: dropping
+  // a record and removing a file. ONE arm at a time — arming the other button is
+  // what a click on it means, and two armed buttons would leave the user
+  // guessing which one a stray click fires.
+  private readonly armed = signal<'record' | 'file' | null>(null);
+  private armTimer: ReturnType<typeof setTimeout> | null = null;
+  readonly forgetArmed = computed(() => this.armed() === 'record');
+  readonly fileArmed = computed(() => this.armed() === 'file');
+
+  private arm(what: 'record' | 'file'): void {
+    this.armed.set(what);
+    if (this.armTimer) clearTimeout(this.armTimer);
+    this.armTimer = setTimeout(() => {
+      this.armed.set(null);
+      this.armTimer = null;
+    }, 2000);
+  }
+
+  private disarm(): void {
+    if (this.armTimer) {
+      clearTimeout(this.armTimer);
+      this.armTimer = null;
+    }
+    this.armed.set(null);
+  }
+
+  forget(): void {
+    if (this.armed() !== 'record') {
+      this.arm('record');
+      return;
+    }
+    this.disarm();
+    const id = this.pictureId();
+    void this.library.forgetPicture(id).then((gone) => {
+      // The record was the whole picture — with it gone there is nothing left to
+      // edit, so the dialog closes instead of showing an empty editor.
+      if (gone && this.pictureId() === id) this.imageStore.closePictureEdit();
+    });
+  }
+
+  // Removes the FILE of this picture and keeps what the app knows about it: the
+  // description, the prompt and the references stay in the table, so the words
+  // outlive the file — they can be pointed at another picture later (Rename) or
+  // dropped with "Forget record". The dialog stays open on the record that is
+  // left; its button has become the other half of the removal.
+  deleteFile(): void {
+    if (this.armed() !== 'file') {
+      this.arm('file');
+      return;
+    }
+    this.disarm();
+    this.library.deletePictureFile(this.pictureId());
+    this.revision.update((n) => n + 1);
+  }
+
   cancel(): void {
+    this.disarm();
     this.imageStore.closePictureEdit();
+  }
+
+  ngOnDestroy(): void {
+    if (this.armTimer) {
+      clearTimeout(this.armTimer);
+      this.armTimer = null;
+    }
   }
 }

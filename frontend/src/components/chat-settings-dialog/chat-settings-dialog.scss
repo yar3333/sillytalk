@@ -57,7 +57,7 @@ textarea {
 
     span {
       width: 150px;
-      color: var(--fg-dim, #aaa);
+      color: var(--muted);
       font-size: 13px;
     }
 
@@ -83,7 +83,7 @@ textarea {
   }
 
   .dialog-hint {
-    color: var(--fg-dim, #888);
+    color: var(--muted);
     font-size: 12px;
     line-height: 1.4;
   }

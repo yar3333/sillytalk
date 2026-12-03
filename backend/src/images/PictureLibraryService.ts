@@ -1,7 +1,11 @@
 import fs from "fs";
 import path from "path";
 import { ChatsService } from "../chats/ChatsService";
-import { ImageMeta } from "../shared/ImageMeta";
+import { ConfigurationService } from "../configuration/ConfigurationService";
+import { ImageGenerationService } from "../image_generation/ImageGenerationService";
+import { TextGenerationService } from "../text_generation/TextGenerationService";
+import { DataUrl } from "../shared/DataUrl";
+import { ImageMeta, IMAGE_GENERATION_KEYS, PictureOrientation } from "../shared/ImageMeta";
 import { FileFacts, PictureFileFacts } from "../shared/FileFacts";
 import { HttpHelper } from "../shared/HttpHelper";
 import { PathHelper } from "../shared/PathHelper";
@@ -39,10 +43,19 @@ export type PictureEntry = ImageMeta & {
 // about chats, while showing a picture to the user and renaming its file are
 // things that DO reach the chats — a card points at a path, so renaming the file
 // means repointing the cards that show it.
+//
+// The browser is also where a picture that belongs to no conversation is BORN
+// (`create`) and where a picture is drawn again by its own prompt (`regenerate`)
+// — the two things a chat card cannot do, because there is no card here. Both
+// need the generator, so it is injected; the models behind it (the app's chat
+// model, which translates a hand-written prompt) come with it.
 export class PictureLibraryService {
   constructor(
     private readonly meta: ImageMetaService,
     private readonly chats: ChatsService,
+    private readonly imageGeneration: ImageGenerationService,
+    private readonly textGeneration: TextGenerationService,
+    private readonly configuration: ConfigurationService,
   ) {}
 
   // Every picture the user can be shown: the files of the picture folders with
@@ -155,9 +168,14 @@ export class PictureLibraryService {
   }
 
   // Edits what the images table says about a picture: its description, its
-  // prompt and references, its cast. A field the patch does not carry keeps the
+  // prompt and references, its shape. A field the patch does not carry keeps the
   // stored value; an empty one removes it (so clearing a prompt is a real edit —
-  // the card then has nothing to be redrawn from).
+  // the picture then has nothing to be redrawn from).
+  //
+  // `kind` says what the picture IS: "generated" keeps the generation block (and
+  // gives it the "the user asked for this draw" source when the row had none),
+  // "file" drops the whole block — a plain file has nothing to be redrawn from,
+  // and leaving the prompt behind would bring it back on the next read.
   //
   // Nothing here is chat-specific: a caption written for a character's photo is
   // the caption the chat card of that photo shows, because both read the row.
@@ -167,6 +185,8 @@ export class PictureLibraryService {
       description?: string;
       prompt?: string;
       refs?: string[];
+      orientation?: PictureOrientation;
+      kind?: "generated" | "file";
     },
   ): PictureEntry | null {
     const file = PictureLibraryService.fileOf(id);
@@ -174,10 +194,119 @@ export class PictureLibraryService {
     if (!file && !stored) return null;
     const meta: ImageMeta = {};
     if (patch.description !== undefined) meta.description = patch.description.trim();
+    if (patch.kind === "file") {
+      for (const key of IMAGE_GENERATION_KEYS) meta[key] = undefined;
+      this.meta.set(id, meta);
+      return this.get(id);
+    }
     if (patch.prompt !== undefined) meta.prompt = patch.prompt.trim();
     if (patch.refs !== undefined) meta.refs = patch.refs.length > 0 ? patch.refs : undefined;
+    if (patch.orientation !== undefined) meta.orientation = patch.orientation;
+    if (patch.kind === "generated" && !stored?.source) meta.source = "manual";
     this.meta.set(id, meta);
     return this.get(id);
+  }
+
+  // Brings a picture into the data folder that no chat and no generator made:
+  // the user names the path it should live at and — this is the whole point of
+  // the dialog that calls it — may give it the words it can be drawn from.
+  //
+  // Two halves, either of which can be absent:
+  //   the FILE (a data URL) is written at that path, with its facts recorded so
+  //     the sync and the de-dup know the bytes without re-reading the folder;
+  //   the WORDS (description, prompt, references, shape) go into its row.
+  // A picture created with a prompt and no file is the record of a picture the
+  // user means to draw: the browser shows it as one that has nothing on it yet,
+  // and the redraw below is what puts the pixels there.
+  //
+  // The same rules as a rename, because an id is a path: the folder must already
+  // exist (a picture in `characters/<nobody>/` would belong to nothing), the
+  // target must have neither a file nor a record — creating never overwrites and
+  // never fuses two pictures.
+  create(input: {
+    id: string;
+    data?: string;
+    description?: string;
+    prompt?: string;
+    refs?: string[];
+    orientation?: PictureOrientation;
+  }): PictureEntry {
+    const id = input.id.trim();
+    const target = PictureLibraryService.newFileOf(id);
+    if (!target) throw new Error(`"${id}" is not a picture path of the data folder`);
+    const dir = path.dirname(target);
+    if (!fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) {
+      throw new Error(`The folder of "${id}" does not exist — a new picture goes into a folder that is already one of ours`);
+    }
+    if (fs.existsSync(target)) throw new Error(`There is already a file at "${id}"`);
+    if (this.meta.get(id)) throw new Error(`A record already uses "${id}"`);
+
+    const description = input.description?.trim();
+    const prompt = input.prompt?.trim();
+    const refs = (input.refs ?? []).filter((ref) => typeof ref === "string" && ref && PathHelper.resolveImageId(ref));
+    if (!description && !prompt && !input.data) {
+      throw new Error("Give the picture a file, a description or a prompt");
+    }
+
+    if (input.data) {
+      const image = DataUrl.image(input.data);
+      fs.writeFileSync(target, image.buffer);
+    }
+    this.meta.set(id, {
+      ...(description ? { description } : {}),
+      ...(prompt ? { prompt } : {}),
+      ...(refs.length > 0 ? { refs } : {}),
+      ...(input.orientation ? { orientation: input.orientation } : {}),
+      // What brought it: a file the user put here, or a draw he asked for. A
+      // record with a prompt but no file is still a request, not an upload.
+      source: input.data && !prompt ? "upload" : "manual",
+      ...(input.data ? FileFacts.of(target) ?? {} : {}),
+    });
+    return this.get(id)!;
+  }
+
+  // Draws a picture again from what its own row says, with no chat and no card
+  // involved: the prompt of the row (or the one the dialog is holding right
+  // now), the references it names, the shape it was drawn in. The file is
+  // written at the SAME id, so nothing that points at the picture has to follow.
+  //
+  // Unlike a chat picture this call WAITS for its job. A card is drawn while the
+  // conversation goes on, so it must not block anyone; here the user pressed the
+  // button of one picture in a dialog and there is nothing else to do while the
+  // generator works — and the answer can then carry the reason a failed draw
+  // failed, which a poll would only guess at.
+  //
+  // Throws with the generator's own reason; a failed run leaves the file that was
+  // already there (the job renames only on success).
+  async regenerate(id: string, promptOverride?: string): Promise<PictureEntry> {
+    const row = this.meta.get(id);
+    if (!row) throw new Error(`Unknown picture "${id}"`);
+    const asked = promptOverride?.trim() || (typeof row.prompt === "string" ? row.prompt.trim() : "");
+    if (!asked) throw new Error("This picture has no prompt to draw from — write one first");
+    const refs = ImageMetaService.listField(row, "refs");
+    const model = this.textGeneration.resolveModel(this.configuration.loadConfig());
+    // The same rule as everywhere else: a generator reads English, and a prompt
+    // written by hand is often not.
+    const prompt = await this.imageGeneration.ensureEnglishPrompt(model, asked);
+    // One job per picture: a redraw started over a running one replaces it.
+    this.imageGeneration.cancelJob(id);
+    const job = this.imageGeneration.startImageJob({
+      id,
+      prompt,
+      refs,
+      orientation: typeof row.orientation === "string" ? (row.orientation as PictureOrientation) : undefined,
+      meta: {
+        prompt,
+        refs: refs.length > 0 ? refs : undefined,
+        source: row.source === "auto" ? "auto" : "manual",
+        model: model?.name ?? "",
+      },
+    });
+    const res = await job.result;
+    if (res.status !== "ok") {
+      throw new Error(res.status === "cancelled" ? "The drawing was cancelled" : (res.error ?? "The drawing failed"));
+    }
+    return this.get(id)!;
   }
 
   // Renames a picture, which — an id being a path — means moving what is there:

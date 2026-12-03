@@ -238,6 +238,23 @@ describe("delete", () => {
   it("returns false for a missing chat", () => {
     expect(chats.delete("nope")).toBe(false);
   });
+
+  // The pictures of a chat are plain files of its folder whose ROWS live in the
+  // one global images table; the folder going away turns those rows into orphans
+  // the picture browser would show forever, so the delete clears them with it.
+  it("drops the rows that described the pictures of the deleted folder", () => {
+    const chat = chats.create(["a"], "me");
+    imageMeta.set(`${chat.id}/a-boat-1a2b3c.png`, { description: "a red boat" });
+    imageMeta.set(`${chat.id}/second-9f8e7d.png`, { prompt: "a harbour" });
+    imageMeta.set("other-room/kept-1a2b3c.png", { description: "another chat's own" });
+
+    expect(chats.delete(chat.id)).toBe(true);
+
+    expect(imageMeta.get(`${chat.id}/a-boat-1a2b3c.png`)).toBeNull();
+    expect(imageMeta.get(`${chat.id}/second-9f8e7d.png`)).toBeNull();
+    // the prefix is a folder, not a substring — a neighbour keeps its rows
+    expect(imageMeta.get("other-room/kept-1a2b3c.png")?.description).toBe("another chat's own");
+  });
 });
 
 describe("the chat name and its creation date", () => {

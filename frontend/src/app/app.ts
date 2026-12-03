@@ -173,23 +173,8 @@ import { PictureLibraryStore } from '../services/picture-library-store';
         </div>
       }
 
-      <!-- The picture editor: opened by the ✎ of an image card — its prompt,
-           its description, or the file it points at. -->
-      @if (imageStore.pictureEdit()) {
-        <div class="modal-backdrop">
-          <div class="modal modal-md">
-            <div class="modal-head">
-              <span>Picture</span>
-              <button class="icon-btn" (click)="imageStore.closePictureEdit()" title="Close">✕</button>
-            </div>
-            <app-picture-dialog />
-          </div>
-        </div>
-      }
-
-      <!-- The picture browser: every picture of the data folder with what the
-           images table says about it, and the editor of one (its description,
-           its prompt, its ID). Opened from the "⋮" menu. -->
+      <!-- The picture browser: every picture of the data folder in one grid,
+           grouped by the folder its id names. Opened from the "⋮" menu. -->
       @if (pictureLibrary.open()) {
         <div class="modal-backdrop">
           <div class="modal modal-library">
@@ -198,6 +183,22 @@ import { PictureLibraryStore } from '../services/picture-library-store';
               <button class="icon-btn" data-testid="picture-library-close" title="Close" (click)="pictureLibrary.close()">✕</button>
             </div>
             <app-picture-library />
+          </div>
+        </div>
+      }
+
+      <!-- The picture editor: opened by the ✎ of a picture of a line, by a tile
+           of the picture browser, or by its "+ Add picture". Declared AFTER the
+           browser on purpose — a tile opens it OVER the grid, so the DOM order is
+           what puts it on top. -->
+      @if (imageStore.pictureEdit()) {
+        <div class="modal-backdrop">
+          <div class="modal modal-md">
+            <div class="modal-head">
+              <span>Picture</span>
+              <button class="icon-btn" (click)="imageStore.closePictureEdit()" title="Close">✕</button>
+            </div>
+            <app-picture-dialog />
           </div>
         </div>
       }

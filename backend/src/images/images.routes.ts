@@ -1,11 +1,14 @@
 import express from "express";
 import { PathHelper } from "../shared/PathHelper";
+import { PictureOrientation } from "../shared/ImageMeta";
 import { PictureLibraryService } from "./PictureLibraryService";
 
 // The /pictures routes: the picture browser — every picture of the data folder
-// with what the images table says about it, and the two things the browser lets
-// the user do with one: edit its description/prompt/references, and rename it
-// (which, an id being a path, is a real file rename with the cards following it).
+// with what the images table says about it, and what the browser lets the user do
+// with one: edit its description/prompt/references/shape, rename it (which, an id
+// being a path, is a real file rename with the cards following it), create one
+// that no chat made, draw one again from its own prompt, and the two halves of a
+// removal.
 //
 // The picture id is a path, so it never goes into the URL — the id travels in
 // the body, which also keeps this free of any encoding rules for a value that
@@ -30,7 +33,7 @@ export function createPicturesRouter(library: PictureLibraryService): express.Ro
   });
 
   router.patch("/", (req, res) => {
-    const { id, description, prompt, refs } = req.body ?? {};
+    const { id, description, prompt, refs, orientation, kind } = req.body ?? {};
     if (typeof id !== "string" || !PathHelper.resolvePictureId(id)) {
       res.status(400).json({ error: "Unknown picture" });
       return;
@@ -43,6 +46,14 @@ export function createPicturesRouter(library: PictureLibraryService): express.Ro
         res.status(400).json({ error: `Expected ${name} (string)` });
         return;
       }
+    }
+    if (orientation !== undefined && orientation !== "square" && orientation !== "portrait" && orientation !== "landscape") {
+      res.status(400).json({ error: "Expected square, portrait or landscape" });
+      return;
+    }
+    if (kind !== undefined && kind !== "generated" && kind !== "file") {
+      res.status(400).json({ error: "Expected generated or file" });
+      return;
     }
     const lists: Record<string, string[] | undefined> = { refs: idList(refs) };
     if (refs !== undefined && lists.refs === undefined) {
@@ -61,12 +72,87 @@ export function createPicturesRouter(library: PictureLibraryService): express.Ro
       ...(typeof description === "string" ? { description } : {}),
       ...(typeof prompt === "string" ? { prompt } : {}),
       ...(lists.refs ? { refs: lists.refs } : {}),
+      ...(typeof orientation === "string" ? { orientation: orientation as PictureOrientation } : {}),
+      ...(typeof kind === "string" ? { kind: kind as "generated" | "file" } : {}),
     });
     if (!picture) {
       res.status(404).json({ error: `Unknown picture "${id}"` });
       return;
     }
     res.json({ picture });
+  });
+
+  // Creates a picture the browser is holding: the path it should live at, the
+  // file of it (optional — a picture can be created as the record of a draw that
+  // has not happened yet) and the words it carries. The rules of the name are the
+  // rename's rules — the folder must exist and the target must be free — and the
+  // reason a name is refused is the banner's text.
+  router.post("/", (req, res) => {
+    const { id, data, description, prompt, refs, orientation } = req.body ?? {};
+    if (typeof id !== "string" || !id.trim()) {
+      res.status(400).json({ error: "The path of the new picture is required" });
+      return;
+    }
+    for (const [name, value] of [
+      ["data", data],
+      ["description", description],
+      ["prompt", prompt],
+    ] as const) {
+      if (value !== undefined && typeof value !== "string") {
+        res.status(400).json({ error: `Expected ${name} (string)` });
+        return;
+      }
+    }
+    const list = refs === undefined ? undefined : idList(refs);
+    if (refs !== undefined && list === undefined) {
+      res.status(400).json({ error: "Expected a list of picture ids" });
+      return;
+    }
+    if (
+      orientation !== undefined &&
+      orientation !== "square" &&
+      orientation !== "portrait" &&
+      orientation !== "landscape"
+    ) {
+      res.status(400).json({ error: "Expected square, portrait or landscape" });
+      return;
+    }
+    try {
+      const picture = library.create({
+        id,
+        ...(typeof data === "string" && data ? { data } : {}),
+        ...(typeof description === "string" ? { description } : {}),
+        ...(typeof prompt === "string" ? { prompt } : {}),
+        ...(list ? { refs: list } : {}),
+        ...(typeof orientation === "string" ? { orientation: orientation as PictureOrientation } : {}),
+      });
+      res.json({ picture });
+    } catch (err) {
+      res.status(400).json({ error: (err as Error).message });
+    }
+  });
+
+  // Draws one picture again from its own prompt, with no chat behind it. This one
+  // answer waits for the generator: a chat picture is drawn in the background
+  // because the dialogue must not stop, while here the user is looking at this
+  // one picture and the reason a draw failed is the thing he needs — a poll could
+  // only report that nothing changed.
+  router.post("/regenerate", async (req, res) => {
+    const { id, prompt } = req.body ?? {};
+    if (typeof id !== "string" || !PathHelper.resolvePictureId(id)) {
+      res.status(400).json({ error: "Unknown picture" });
+      return;
+    }
+    if (prompt !== undefined && typeof prompt !== "string") {
+      res.status(400).json({ error: "Expected prompt (string)" });
+      return;
+    }
+    try {
+      const picture = await library.regenerate(id, typeof prompt === "string" ? prompt : undefined);
+      res.json({ picture });
+    } catch (err) {
+      res.status(400).json({ error: (err as Error).message });
+    }
   });
 
   // Renames a picture: the file moves, its row moves with it, and every chat
