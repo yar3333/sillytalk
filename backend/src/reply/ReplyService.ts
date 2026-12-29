@@ -2,7 +2,14 @@ import fs from "fs";
 import { Character } from "../characters/Character";
 import { CharactersService } from "../characters/CharactersService";
 import { Chat } from "../chats/Chat";
-import { ChatMessage, ImageGenerationData, isImageMessage } from "../chats/ChatMessage";
+import {
+  ChatMessage,
+  ImageGenerationData,
+  dialogueAfterSummary,
+  isImageMessage,
+  isSummaryMessage,
+  summaryMarkerIndex,
+} from "../chats/ChatMessage";
 import { ChatsService } from "../chats/ChatsService";
 import { ConfigurationService } from "../configuration/ConfigurationService";
 import { Model } from "../configuration/Model";
@@ -131,6 +138,66 @@ export class ReplyService {
     this.inFlightReplies.get(chatId)?.abort();
   }
 
+  // ---- context compression ----
+
+  // Whether the dialogue would fill the context: the lines the model reads line
+  // by line (everything after the summary marker) are at least `compressAtFraction`
+  // of the model's context AND there is something older to fold away. A chat that
+  // fits inside the verbatim tail is never compressed.
+  private static needsCompression(chat: Chat, model: Model): boolean {
+    const dialogue = dialogueAfterSummary(chat.messages);
+    if (dialogue.length <= ReplyService.compressKeepMessages) return false;
+    return TextGenerationService.historyTokens(dialogue) >= ReplyService.compressAtFraction * model.contextSize;
+  }
+
+  // Folds the older part of the chat into a summary — the manual "Compress
+  // context" action and the auto-compression of a reply share this. The summary
+  // becomes a "summary" message placed right before the most recent lines:
+  // everything before it is covered by its text (and the model reads that text
+  // instead of those lines), everything after it stays verbatim. Throws when the
+  // model call fails — the caller decides what that means (the route answers an
+  // error; the auto-compression of a reply lets the reply go through
+  // uncompressed). `compressed` says whether there was anything to fold.
+  async compressContext(
+    chatId: string,
+    model: Model,
+    signal?: AbortSignal,
+  ): Promise<{ chat: Chat; compressed: boolean }> {
+    const chat = this.chats.get(chatId);
+    if (!chat) throw new Error("Chat not found");
+    const compressed = await this.compressInChat(chat, model, signal);
+    return { chat: this.chats.get(chatId) ?? chat, compressed };
+  }
+
+  // The compression itself, on an in-memory chat: fold everything older than the
+  // last `compressKeepMessages` lines — plus any summary that is already there,
+  // so a re-compression rolls the old summary forward instead of re-summarizing
+  // the whole chat — into one new summary message, and save. Returns false when
+  // there is nothing older to fold or the model said nothing: the chat is left
+  // exactly as it was.
+  private async compressInChat(chat: Chat, model: Model, signal?: AbortSignal): Promise<boolean> {
+    const markerIndex = summaryMarkerIndex(chat.messages);
+    const existing = markerIndex >= 0 ? chat.messages[markerIndex] : undefined;
+    const regular = chat.messages.filter((m) => !isSummaryMessage(m));
+    const keep = Math.min(ReplyService.compressKeepMessages, regular.length);
+    const tail = regular.slice(regular.length - keep);
+    const older = regular.slice(0, regular.length - keep);
+    if (older.length === 0) return false;
+    const summary = (await this.textGeneration.summarizeHistory(model, existing?.text, older, signal)).trim();
+    if (!summary) return false;
+    const marker: ChatMessage = {
+      id: PathHelper.newId(),
+      role: "assistant",
+      kind: "summary",
+      text: summary,
+      images: [],
+      timestamp: older[older.length - 1]?.timestamp ?? Date.now(),
+    };
+    chat.messages = [...older, marker, ...tail];
+    this.chats.save(chat);
+    return true;
+  }
+
   // ---- the character's reply ----
 
   // How many pictures one line of the dialogue may ask for. A picture is the
@@ -138,6 +205,15 @@ export class ReplyService {
   // GPU to draw it — and a character that discovers it can attach things will
   // happily attach five, so the limit is not a style preference.
   private static readonly maxPicturesPerLine = 2;
+
+  // Context compression. When the dialogue the model would read line by line
+  // (everything after the summary marker) reaches this fraction of the model's
+  // context, the older lines are folded into a summary — a "summary" message the
+  // model reads INSTEAD of them — so a long chat keeps the story without carrying
+  // its whole history. The most recent `compressKeepMessages` lines always stay
+  // verbatim: a summary of what just happened is worse than the lines themselves.
+  private static readonly compressAtFraction = 0.7;
+  private static readonly compressKeepMessages = 8;
 
   // Generates and appends a reply of the given character to the chat.
   // Returns null when the character stays silent (the reply is exactly
@@ -172,8 +248,24 @@ export class ReplyService {
     // What the character may show: its own pictures, numbered exactly the way
     // the prompt numbers them, because that list is what [IMAGE_BY_ID] counts.
     const own = this.characterPictureCatalog(characterId);
+    // The context is filling up: fold the older lines into a summary first, so
+    // this reply — and every later one — reads the summary instead of the whole
+    // history. A failed compression must not cost the reply: it goes through with
+    // the history as it is (trimHistory still guards the overflow).
+    if (ReplyService.needsCompression(chat, model)) {
+      try {
+        await this.compressInChat(chat, model, signal);
+      } catch {
+        /* the reply proceeds uncompressed */
+      }
+    }
+    // The summary the model reads in place of the folded lines (empty when the
+    // chat was never compressed).
+    const summaryIndex = summaryMarkerIndex(chat.messages);
+    const summary = summaryIndex >= 0 ? chat.messages[summaryIndex].text.trim() : "";
     const system =
       this.textGeneration.systemPromptFor(character, person, fellows, own) +
+      (summary ? `\n\nSummary of the conversation so far: ${summary}` : "") +
       (chat.systemSuffix ? `\n${chat.systemSuffix}` : "");
 
     // In a group chat we label lines with authors — the model must understand
@@ -195,9 +287,12 @@ export class ReplyService {
     const replacedIndex = replaceLast && chat.messages.length > 0 ? chat.messages.length - 1 : -1;
     const replacedMessage =
       replacedIndex !== -1 && chat.messages[replacedIndex]?.role === "assistant" ? chat.messages[replacedIndex] : null;
+    // The dialogue the model reads: the lines AFTER the summary marker (the
+    // marker's own text went into the system prompt above). Without a marker,
+    // the whole chat.
     const history = this.textGeneration.trimHistory(
       this.textGeneration.labelHistory(
-        chat.messages.filter((m) => m !== replacedMessage && !m.error),
+        dialogueAfterSummary(chat.messages).filter((m) => m !== replacedMessage && !m.error),
         Object.fromEntries(
           authorIds.map((id) => [id, this.characters.get(id)?.name ?? id] as const),
         ),

@@ -2507,7 +2507,7 @@ describe('The chat title and cloning a chat', () => {
     const items = [...el.querySelectorAll('.dropdown [data-testid]')].map((n) =>
       n.getAttribute('data-testid'),
     );
-    expect(items).toEqual(['chat-settings', 'clone-chat', 'delete-chat']);
+    expect(items).toEqual(['chat-settings', 'compress-context', 'clone-chat', 'delete-chat']);
 
     cloneBtn.click();
     await new Promise((r) => setTimeout(r, 0));

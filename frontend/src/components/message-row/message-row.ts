@@ -20,6 +20,11 @@ import { avatarLetter, imageHintFor, splitNarration as splitNarrationParts } fro
 @Component({
   selector: 'app-message-row',
   template: `
+    @if (isSummary()) {
+      <div class="msg-summary">
+        <span class="summary-line" data-testid="msg-summary" [title]="summaryHint()">Context compressed</span>
+      </div>
+    } @else {
     <div class="msg-row" [class.user]="message().role === 'user'">
       <div class="avatar" [class.user]="message().role === 'user'" aria-hidden="true">
         @if (avatarUrl()) {
@@ -182,6 +187,7 @@ import { avatarLetter, imageHintFor, splitNarration as splitNarrationParts } fro
         }
       </div>
     </div>
+    }
   `,
   styleUrl: './message-row.scss',
 })
@@ -199,6 +205,16 @@ export class MessageRow implements OnDestroy {
   // pictures — under its words.
   isCard(): boolean {
     return this.message().kind === 'image';
+  }
+  // The context-compression marker: a message that is nothing but the summary of
+  // everything BEFORE it. It is not a line of dialogue — no author, no bubble, no
+  // actions — just one thin line saying the older messages were folded into a
+  // summary the model reads instead of them.
+  isSummary(): boolean {
+    return this.message().kind === 'summary';
+  }
+  summaryHint(): string {
+    return 'The messages above this line were folded into a summary the model reads instead of them.';
   }
   hasPictures(): boolean {
     return (this.message().images?.length ?? 0) > 0;

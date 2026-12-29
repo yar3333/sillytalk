@@ -201,7 +201,10 @@ export interface ChatMessage {
   // the conversation and nobody else. Only the two controls that hand a picture
   // to the chat make one (the 🖼 disk pick and the 📷 picture of the turn) and
   // their files live in the chat's own folder — which is what their id says.
-  kind?: 'text' | 'image';
+  // 'summary' — the context-compression marker: nothing but the summary of
+  // everything BEFORE it. The model reads its text instead of those lines; on
+  // screen it is one thin line, not a bubble. Only the compression makes one.
+  kind?: 'text' | 'image' | 'summary';
   // A text line: the words. A neutral card: that picture's caption — the card
   // has no words of its own, so the caption of its row stands as its text.
   text: string;
@@ -498,6 +501,15 @@ export class ApiService {
       method: 'POST',
       body: JSON.stringify({ newId }),
     });
+  }
+
+  // Folds the older messages of the chat into a summary (the "Compress context"
+  // action). The summary is stored as a marker message the model reads instead of
+  // the lines it covers; the most recent lines stay verbatim. `compressed` says
+  // whether there was anything to fold — a chat that already fits inside the
+  // verbatim tail is answered as it is.
+  compressContext(id: string): Promise<{ chat: Chat; compressed: boolean }> {
+    return this.req<{ chat: Chat; compressed: boolean }>(`/chats/${id}/compress`, { method: 'POST' });
   }
 
   // Saves what the user sends: ONE message of theirs — their text and, when they

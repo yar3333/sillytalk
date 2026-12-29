@@ -165,6 +165,19 @@ import { chatHintOf, chatTitleOf, hostPortOf, messageCountLabel } from '../../se
               </button>
               <button
                 class="opt"
+                data-testid="compress-context"
+                [disabled]="chatStore.compressing()"
+                [title]="
+                  chatStore.compressing()
+                    ? 'Compressing…'
+                    : 'Fold the older messages into a summary so the context stays small; the most recent lines stay as they are'
+                "
+                (click)="$event.stopPropagation(); chatDotsOpen.set(false); chatStore.compressContext()"
+              >
+                {{ chatStore.compressing() ? 'Compressing…' : 'Compress context' }}
+              </button>
+              <button
+                class="opt"
                 data-testid="clone-chat"
                 (click)="$event.stopPropagation(); chatDotsOpen.set(false); chatStore.cloneCurrentChat()"
               >

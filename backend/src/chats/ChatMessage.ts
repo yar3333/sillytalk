@@ -25,17 +25,23 @@ export type ImageGenerationData = {
   createdAt?: string;
 };
 
-// The two kinds of a chat line.
-//   "text"  — a line of the dialogue (the default when the field is absent). It
-//             carries the author's words and, when the author shows pictures,
-//             those pictures too: they are part of the line, rendered right
-//             under the words.
-//   "image" — the NEUTRAL picture card: a message that is nothing but one
-//             picture and belongs to nobody. Only the two controls that hand a
-//             picture to the CONVERSATION make one (the 🖼 disk pick and the 📷
-//             picture of the turn), and their files live in the chat's own
-//             folder — which is what the id of the picture says out loud.
-export type MessageKind = "text" | "image";
+// The three kinds of a chat line.
+//   "text"    — a line of the dialogue (the default when the field is absent).
+//               It carries the author's words and, when the author shows
+//               pictures, those pictures too: they are part of the line,
+//               rendered right under the words.
+//   "image"   — the NEUTRAL picture card: a message that is nothing but one
+//               picture and belongs to nobody. Only the two controls that hand a
+//               picture to the CONVERSATION make one (the 🖼 disk pick and the 📷
+//               picture of the turn), and their files live in the chat's own
+//               folder — which is what the id of the picture says out loud.
+//   "summary" — the context-compression marker: a message that is nothing but
+//               the summary of everything BEFORE it. The model reads its text
+//               (folded into the system prompt) INSTEAD of those lines, and the
+//               most recent lines after it stay verbatim. On screen it is one
+//               thin line ("Context compressed"), not a bubble — it is not
+//               something a person said. Only the compression makes one.
+export type MessageKind = "text" | "image" | "summary";
 
 // What the app knows about ONE picture of a message: its caption and what it
 // was drawn from. All of it is the picture's row of the global
@@ -93,10 +99,36 @@ export type ChatMessage = {
 // The kind of a message. A message without the field is a text line — the
 // field is optional so an ordinary reply stays small in the database.
 export function messageKind(message: ChatMessage): MessageKind {
-  return message.kind === "image" ? "image" : "text";
+  if (message.kind === "image") return "image";
+  if (message.kind === "summary") return "summary";
+  return "text";
 }
 
 // Whether this line is an image card.
 export function isImageMessage(message: ChatMessage): boolean {
   return messageKind(message) === "image";
+}
+
+// Whether this line is the context-compression marker.
+export function isSummaryMessage(message: ChatMessage): boolean {
+  return messageKind(message) === "summary";
+}
+
+// The index of the summary marker of a message list — the LAST "summary"
+// message, or -1 when there is none. Everything before it is folded into its
+// text; everything after it is the verbatim tail the model still reads line by
+// line. (A chat carries at most one: a re-compression replaces the old marker.)
+export function summaryMarkerIndex(messages: ChatMessage[]): number {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    if (isSummaryMessage(messages[i])) return i;
+  }
+  return -1;
+}
+
+// The dialogue the model reads line by line: the messages AFTER the summary
+// marker (the marker itself is not a line of dialogue — its text goes into the
+// system prompt). Without a marker, the whole list.
+export function dialogueAfterSummary(messages: ChatMessage[]): ChatMessage[] {
+  const index = summaryMarkerIndex(messages);
+  return index === -1 ? messages : messages.slice(index + 1);
 }

@@ -351,20 +351,74 @@ export class TextGenerationService {
     });
   }
 
+  // The rough token estimate of ONE message (1 token ≈ 4 chars, a picture ≈ 1000
+  // tokens). trimHistory budgets with it and the context-compression trigger
+  // reads it, so the two never disagree about how full the context is.
+  static estimateTokens(message: ChatMessage): number {
+    return Math.ceil(message.text.length / 4) + (message.images?.length ?? 0) * 1000;
+  }
+
+  // The rough token estimate of a whole history — what the compression trigger
+  // compares against the model's context.
+  static historyTokens(messages: ChatMessage[]): number {
+    return messages.reduce((sum, m) => sum + TextGenerationService.estimateTokens(m), 0);
+  }
+
   // Trims the history to fit the context (rough estimate: 1 token ≈ 4 chars, image ≈ 1000 tokens).
   // The first message (the system prompt) is always kept.
   trimHistory(history: ChatMessage[], contextSize: number): ChatMessage[] {
-    const estimate = (message: ChatMessage): number =>
-      Math.ceil(message.text.length / 4) + (message.images?.length ?? 0) * 1000;
     const [first, ...rest] = history;
     const kept: ChatMessage[] = [];
-    let total = estimate(first);
+    let total = TextGenerationService.estimateTokens(first);
     for (let i = rest.length - 1; i >= 0; i--) {
-      total += estimate(rest[i]);
+      total += TextGenerationService.estimateTokens(rest[i]);
       if (total > contextSize * 3 && kept.length >= 2) break;
       kept.unshift(rest[i]);
     }
     return [first, ...kept];
+  }
+
+  // Folds the older part of a dialogue into ONE English summary — the context
+  // compression (ReplyService.compressContext). `priorSummary` is the summary of
+  // everything BEFORE `messages` (when the chat was compressed before, so the
+  // fold is rolling and never re-summarizes the whole chat); `messages` are the
+  // lines to fold now. The result REPLACES what it summarizes: the caller feeds
+  // it to the model in place of those lines, so it must carry everything a reply
+  // still needs — who the people are, where the story stands, what was agreed —
+  // and drop the rest. English, like the generation prompts, because that is what
+  // the model reads most reliably.
+  async summarizeHistory(
+    model: Model,
+    priorSummary: string | undefined,
+    messages: ChatMessage[],
+    signal?: AbortSignal,
+  ): Promise<string> {
+    const transcript = messages
+      .map((m) => `${m.role === "assistant" ? "Assistant" : "User"}: ${TextGenerationService.historyText(m)}`)
+      .join("\n");
+    const blocks: string[] = [];
+    if (priorSummary?.trim()) {
+      blocks.push(`Summary of the earlier part of the conversation:\n${priorSummary.trim()}`);
+    }
+    blocks.push(`The conversation since then:\n${transcript}`);
+    return this.requestCompletion(
+      model,
+      [
+        {
+          role: "system",
+          content:
+            "You compress the history of a conversation so it fits a smaller context. " +
+            "Read everything below and write ONE summary of it, in English. " +
+            "Keep: who the people are and how they relate, the place and the situation, the key events and " +
+            "decisions, anything the speakers promised or agreed to, and how the conversation stands at the end. " +
+            "Drop: repeated greetings, small talk that led nowhere, and wording that does not change the story. " +
+            "Answer with the summary itself — a few sentences of plain prose, no bullet lists, no quotes, no " +
+            "preamble. It replaces the messages it summarizes: the model will read it as what already happened.",
+        },
+        { role: "user", content: blocks.join("\n\n") },
+      ],
+      signal,
+    );
   }
 
   // ---- the provider client ----

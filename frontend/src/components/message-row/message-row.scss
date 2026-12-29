@@ -434,3 +434,26 @@
     transform: translateY(1.5px);
   }
 }
+
+/* The context-compression marker: a thin centered line between two rules, not a
+   bubble — the older messages were folded into a summary the model reads instead
+   of them, so the line only says that it happened. */
+.msg-summary {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 8px 0;
+  color: #8a8f98;
+  font-size: 12px;
+}
+.msg-summary::before,
+.msg-summary::after {
+  content: "";
+  flex: 1 1 0;
+  height: 1px;
+  background: var(--border);
+}
+.summary-line {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}

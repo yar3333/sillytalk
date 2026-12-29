@@ -60,6 +60,10 @@ export class ChatStore {
   // While the last assistant message is being regenerated (the in-place
   // "Regenerating…" state in its bubble; the bottom typing row is hidden).
   readonly regenerating = signal(false);
+  // While the context is being compressed (the "Compress context" action — the
+  // fold is an LLM call, so the menu item shows it is busy and cannot be pressed
+  // twice).
+  readonly compressing = signal(false);
 
   // The "Chat settings" dialog (the chat's name, the system-prompt addition and
   // the picture style — no sampling: that belongs to the model entry).
@@ -769,6 +773,21 @@ export class ChatStore {
         return this.refreshChats();
       })
       .catch((e) => this.ui.error.set(String((e as Error).message)));
+  }
+
+  // Folds the older messages of the current chat into a summary (the "Compress
+  // context" action of the chat-actions ⋮ menu). The server answers with the
+  // chat carrying the new marker message, so the store applies it and the marker
+  // appears in the history; `compressed` says whether anything was folded.
+  compressContext(): void {
+    const c = this.chat();
+    if (!c || this.compressing()) return;
+    this.compressing.set(true);
+    this.api
+      .compressContext(c.id)
+      .then((res) => this.setChat(res.chat))
+      .catch((e) => this.ui.error.set(String((e as Error).message)))
+      .finally(() => this.compressing.set(false));
   }
 
   // Gives the CURRENT chat a new ID (the Rename of the chat settings dialog).

@@ -244,6 +244,29 @@ export function createChatsRouter(
     res.json({ chat });
   });
 
+  // Folds the older messages of the chat into a summary — the "Compress context"
+  // action of the chat-actions ⋮ menu. The summary is stored as a marker message
+  // the model reads INSTEAD of the lines it covers; the most recent lines stay
+  // verbatim. `compressed` says whether there was anything to fold (a chat that
+  // already fits inside the verbatim tail is answered as it is).
+  router.post("/:id/compress", async (req, res) => {
+    const chat = chats.get(req.params.id);
+    if (!chat) {
+      res.status(404).json({ error: "Chat not found" });
+      return;
+    }
+    const model = reply.resolveChatModel();
+    if (!model) {
+      res.status(400).json({ error: "No LLM model is configured" });
+      return;
+    }
+    try {
+      res.json(await reply.compressContext(chat.id, model));
+    } catch (err) {
+      res.status(500).json({ error: (err as Error).message });
+    }
+  });
+
   // ---- the picture of the user's turn ----
 
   // Plans and draws a picture for the user's next turn from the whole

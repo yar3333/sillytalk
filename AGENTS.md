@@ -342,8 +342,9 @@ backend/               Express API; also serves the built frontend
                        /chats routes
                        (the chat CRUD + the clone (POST /:id/clone) + the ID
                        rename (POST /:id/rename), the
-                       messages, the reply queue, the
-                       picture of the user's turn (POST /:id/auto-image), a file
+                       messages, the reply queue, the context compression
+                       (POST /:id/compress), the picture of the user's turn
+                       (POST /:id/auto-image), a file
                        of the disk filed as a REFERENCE picture of the
                        conversation (POST /:id/picture-import → its id), the
                        per-picture edit (PATCH /:id/messages/:id/picture) and the
@@ -1733,8 +1734,8 @@ that needs the databases resolves them here — the one place allowed to.
   it has no name — `ChatStore.chatTitle` / `helpers.chatTitleOf`; clickable — opens the **chat menu**:
   new chat + the chat list; wider than the usual dropdown, centered under the label, always visible;
   a long name gets an ellipsis) with a
-  **chat-actions ⋮ right next to it in the same cell** ("Chat settings…", "Clone chat" and
-  "Delete chat" — the chat
+  **chat-actions ⋮ right next to it in the same cell** ("Chat settings…", "Compress context",
+  "Clone chat" and "Delete chat" — the chat
   management moved out of the label's own menu), and a "⋮" menu (settings only now).
   Opening any one of these menus closes the others —
   they must never overlap. The persona/model menus are single-select (the active row is highlighted,
@@ -1763,6 +1764,21 @@ that needs the databases resolves them here — the one place allowed to.
   still "pending" becomes **failed** in the copy with its own reason (the job belongs to the source
   chat, and a pending picture in the copy would poll forever). The frontend opens the copy and refreshes
   the chat list (`ChatStore.cloneCurrentChat`).
+- **Context compression (the summary marker).** A long chat is folded so the model keeps the story
+  without its whole history. Everything older than the most recent `ReplyService.compressKeepMessages`
+  (8) lines is summarized by the chat model into ONE English summary (`TextGenerationService
+  .summarizeHistory`) and stored as a `kind: 'summary'` message — the marker. The model reads the
+  marker's text, folded into the system prompt as "Summary of the conversation so far: …", INSTEAD of
+  the lines it covers; the lines after the marker stay verbatim, and the lines before it stay visible
+  to the user but are out of the model's history (`dialogueAfterSummary`). It runs two ways:
+  automatically — before a reply, when the dialogue reaches `compressAtFraction` (70%) of the model's
+  context — and on demand, the chat-actions ⋮ → "Compress context" (`POST /api/chats/:id/compress` →
+  `{ chat, compressed }`, `ReplyService.compressContext`; `compressed` is false when the chat already
+  fits inside the verbatim tail). A re-compression folds the PRIOR summary forward (rolling, never
+  re-summarizing the whole chat) and replaces the marker, so a chat carries at most one. The marker is
+  not a line of dialogue: no author, no bubble — on screen one thin "Context compressed" line. A failed
+  compression never costs a reply: the auto path proceeds uncompressed (trimHistory still guards the
+  overflow) and the manual route answers the error.
 - **Per-chat settings** (the chat-actions ⋮ → "Chat settings…", `chat-settings-dialog`): the chat's
   **name**, a free-text **system-prompt addition** and the chat's **picture style** (one look for
   every picture of the conversation, `chat-style-input`). Stored on the chat as `Chat.systemSuffix`,
@@ -2370,8 +2386,8 @@ that needs the databases resolves them here — the one place allowed to.
   (the "+ New" buttons), `user-option-row`/`model-option-row` (a row wrapper), `chat-date` (the
   chat-title label — the chat name, or the creation date while it has no name — that opens the chat
   menu) with a **chat-actions ⋮ right next to it in the
-  same cell** (`chat-dots` — `chat-settings` "Chat settings…", `clone-chat` "Clone chat" and
-  `delete-chat` live in its dropdown,
+  same cell** (`chat-dots` — `chat-settings` "Chat settings…", `compress-context` "Compress context",
+  `clone-chat` "Clone chat" and `delete-chat` live in its dropdown,
   not in the label's own menu), `new-chat` / `new-chat-dialog` / `new-chat-confirm`, `user-name`,
   `settings`, `history`, `message`, `msg-sender`, `msg-edit` (the ✎ of a message —
   a text message goes into the bottom field's edit mode, a NEUTRAL card opens the

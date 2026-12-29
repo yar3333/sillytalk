@@ -215,6 +215,20 @@ class StubTextGeneration extends TextGenerationService {
     if (this.describeFails) throw new Error("the vision model did not answer");
     return this.description;
   }
+
+  // The context compression: a canned summary that records what was folded —
+  // the prior summary (when the chat was compressed before) and the messages to
+  // fold now. An empty `summaryText` makes the model say nothing, which leaves
+  // the chat as it is.
+  summaryText = "Alice and Bob met at the harbour and agreed to sail at dawn.";
+  summarizeCalls = 0;
+  summarizeInput: { priorSummary?: string; messages: ChatMessage[] } | null = null;
+
+  async summarizeHistory(_model: Model, priorSummary: string | undefined, messages: ChatMessage[]): Promise<string> {
+    this.summarizeCalls++;
+    this.summarizeInput = { ...(priorSummary !== undefined ? { priorSummary } : {}), messages };
+    return this.summaryText;
+  }
 }
 
 // A parkable gate: the promise the stub awaits and the release to let it run.
@@ -427,6 +441,94 @@ function chatWithUpload(): { chat: Chat; message: ChatMessage; image: string } {
   const message = fresh.messages[1];
   return { chat: fresh, message, image: message.images[0] };
 }
+
+// A chat with `count` ordinary dialogue lines (no pictures) — for the context
+// compression: enough lines that the older part can be folded away while the
+// last few stay verbatim.
+function chatWithManyLines(count: number): Chat {
+  const chat = chats.create(["alice"], "me");
+  for (let i = 0; i < count; i++) {
+    const isUser = i % 2 === 0;
+    const message: ChatMessage = {
+      id: `m${i}`,
+      role: isUser ? "user" : "assistant",
+      kind: "text",
+      text: `line ${i}`,
+      images: [],
+      timestamp: i + 1,
+    };
+    if (isUser) message.userId = "me";
+    else message.characterId = "alice";
+    chat.messages.push(message);
+  }
+  chats.save(chat);
+  return chats.get(chat.id)!;
+}
+
+describe("compressContext (context compression)", () => {
+  it("folds everything older than the last 8 lines into a summary marker", async () => {
+    const chat = chatWithManyLines(12);
+    const result = await reply.compressContext(chat.id, model());
+    expect(result.compressed).toBe(true);
+    const messages = result.chat.messages;
+    expect(messages.filter((m) => m.kind === "summary")).toHaveLength(1);
+    const markerIndex = messages.findIndex((m) => m.kind === "summary");
+    // 12 lines, the last 8 stay verbatim — the marker sits right before them.
+    expect(markerIndex).toBe(4);
+    expect(messages.slice(markerIndex + 1)).toHaveLength(8);
+    expect(messages[markerIndex].text).toBe(textGeneration.summaryText);
+    // The fold was given exactly the older lines and no prior summary.
+    expect(textGeneration.summarizeCalls).toBe(1);
+    expect(textGeneration.summarizeInput?.priorSummary).toBeUndefined();
+    expect(textGeneration.summarizeInput?.messages).toHaveLength(4);
+  });
+
+  it("a re-compression folds the prior summary forward and keeps one marker", async () => {
+    const chat = chatWithManyLines(12);
+    await reply.compressContext(chat.id, model());
+    const grown = chats.get(chat.id)!;
+    grown.messages.push(
+      { id: "m12", role: "user", userId: "me", kind: "text", text: "line 12", images: [], timestamp: 13 },
+      { id: "m13", role: "assistant", characterId: "alice", kind: "text", text: "line 13", images: [], timestamp: 14 },
+    );
+    chats.save(grown);
+    const result = await reply.compressContext(chat.id, model());
+    expect(result.compressed).toBe(true);
+    expect(result.chat.messages.filter((m) => m.kind === "summary")).toHaveLength(1);
+    // The prior summary was folded in, not re-summarized from scratch.
+    expect(textGeneration.summarizeInput?.priorSummary).toBe(textGeneration.summaryText);
+  });
+
+  it("a chat that fits inside the verbatim tail is left as it is", async () => {
+    const chat = chatWithManyLines(5);
+    const result = await reply.compressContext(chat.id, model());
+    expect(result.compressed).toBe(false);
+    expect(result.chat.messages.filter((m) => m.kind === "summary")).toHaveLength(0);
+    expect(textGeneration.summarizeCalls).toBe(0);
+  });
+
+  it("a reply reads the summary instead of the folded lines", async () => {
+    const chat = chatWithManyLines(12);
+    await reply.compressContext(chat.id, model());
+    const msg = await reply.appendAssistantReply(chats.get(chat.id)!, model(), "alice");
+    expect(msg).not.toBeNull();
+    expect(textGeneration.lastSystem).toContain("Summary of the conversation so far");
+    expect(textGeneration.lastSystem).toContain(textGeneration.summaryText);
+    // The history is the verbatim tail — the marker and the folded lines are out.
+    expect(textGeneration.lastHistory.map((m) => m.kind)).not.toContain("summary");
+    expect(textGeneration.lastHistory.length).toBeLessThanOrEqual(8);
+  });
+
+  it("a reply over the context threshold compresses first", async () => {
+    // A small context so the 70% threshold is reached with a few lines.
+    const tiny: Model = { ...model(), contextSize: 20 };
+    const chat = chatWithManyLines(12);
+    await reply.appendAssistantReply(chat, tiny, "alice");
+    const saved = chats.get(chat.id)!;
+    expect(saved.messages.filter((m) => m.kind === "summary")).toHaveLength(1);
+    expect(textGeneration.summarizeCalls).toBe(1);
+  });
+});
 
 describe("appendAssistantReply", () => {
   it("appends the assistant reply under the character and saves the chat", async () => {
