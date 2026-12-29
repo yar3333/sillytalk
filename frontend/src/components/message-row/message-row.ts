@@ -214,7 +214,11 @@ export class MessageRow implements OnDestroy {
     return this.message().kind === 'summary';
   }
   summaryHint(): string {
-    return 'The messages above this line were folded into a summary the model reads instead of them.';
+    const summary = this.message().text.trim();
+    if (!summary) {
+      return 'The messages above this line were folded into a summary the model reads instead of them.';
+    }
+    return `The model reads this summary instead of the folded messages:\n\n${summary}`;
   }
   hasPictures(): boolean {
     return (this.message().images?.length ?? 0) > 0;

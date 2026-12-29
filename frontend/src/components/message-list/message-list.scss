@@ -110,3 +110,35 @@
     transform: translateY(-3px);
   }
 }
+
+/* The "Compressing context…" indicator — the same shape as the typing bubble,
+   but a spinner instead of the dots: the fold is one model call, and while it
+   runs the user needs to see that something is happening. */
+.compress-bubble {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 16px;
+  border-radius: 14px;
+  background: #17171d;
+  border: 1px solid var(--border);
+  border-bottom-left-radius: 4px;
+}
+.compress-label {
+  font-size: 12px;
+  color: var(--muted);
+}
+.compress-spinner {
+  flex: 0 0 auto;
+  width: 14px;
+  height: 14px;
+  border: 2px solid var(--muted);
+  border-top-color: transparent;
+  border-radius: 50%;
+  animation: compress-spin 0.8s linear infinite;
+}
+@keyframes compress-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}

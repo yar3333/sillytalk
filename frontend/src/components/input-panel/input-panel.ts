@@ -110,6 +110,8 @@ import { UiStore } from '../../services/ui-store';
           class="send"
           data-testid="send"
           [class.cancel]="chatStore.sending() && !chatStore.editTargetId()"
+          [disabled]="chatStore.compressing()"
+          [title]="chatStore.compressing() ? 'Wait for the context compression to finish' : ''"
           (click)="onSend(ta)"
         >
           {{ chatStore.editTargetId() ? '✓' : chatStore.sending() ? '✕' : '➤' }}
@@ -182,6 +184,10 @@ export class InputPanel {
   // it is a normal message (a picture is never sent from this field — it is
   // asked for by its own button, which is what keeps the store graph acyclic).
   onSend(ta: HTMLTextAreaElement): void {
+    // The context compression rewrites the chat's messages; sending (or saving
+    // an edit) while it runs would be overwritten by the fold's save, so the
+    // field stays inert until the fold lands.
+    if (this.chatStore.compressing()) return;
     // Editing a message always wins: the button is the save (✓) and saves the
     // edit, even while a reply is generating in the background (the backend
     // re-reads the chat before appending a reply, so both the edit and the

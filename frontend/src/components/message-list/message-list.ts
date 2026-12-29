@@ -34,6 +34,19 @@ import { MessageRow } from '../message-row/message-row';
       @for (m of chatStore.chat()?.messages; track m.id; let last = $last) {
         <app-message-row [message]="m" [isLast]="last" />
       }
+      @if (chatStore.compressing()) {
+        <!-- The context compression is running: a row of its own with a spinner,
+             so the work is visible while the model folds the older lines. It is
+             NOT a real message — the fold is a server call, and when it lands the
+             server's chat replaces the feed and the marker takes its place. -->
+        <div class="msg-row compress-row" data-testid="compressing">
+          <div class="avatar" aria-hidden="true">✻</div>
+          <div class="compress-bubble">
+            <span class="compress-spinner" aria-hidden="true"></span>
+            <span class="compress-label">Compressing context…</span>
+          </div>
+        </div>
+      }
       @if ((chatStore.sending() && !chatStore.regenerating()) || imageStore.generating()) {
         <!-- The row is deliberately without the .msg class: the e2e selector for
              the model's reply is .msg:not(.user):not(.error), and "typing…"
@@ -75,8 +88,9 @@ export class MessageList {
       const chat = this.chatStore.chat();
       const sending = this.chatStore.sending();
       const generating = this.imageStore.generating();
+      const compressing = this.chatStore.compressing();
       const key = chat ? chat.id + ':' + chat.messages.length : '';
-      if (key !== this.lastScrollKey || sending || generating) {
+      if (key !== this.lastScrollKey || sending || generating || compressing) {
         this.lastScrollKey = key;
         if (this.atBottom) this.scrollToBottom();
       }
