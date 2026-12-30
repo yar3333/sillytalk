@@ -523,8 +523,7 @@ frontend/              Angular app
     chat-store.ts      ChatStore: current chat + chat list — messages, send
                        (send/saveEdit), the 📎 attachments (pendingImages) and
                        their auto-caption (captionAttachments →
-                       POST /image/caption), the isUserTurn flag (when the 📷
-                       button belongs), the vision model (visionModel /
+                       POST /image/caption), the vision model (visionModel /
                        selectVisionModel — the header's 👁), edit,
                        chat mgmt (incl. the chatTitle and the clone),
                        new-chat dialog
@@ -572,13 +571,19 @@ frontend/              Angular app
   src/components/      UI components, each with its own .scss (encapsulation!);
                        read state/actions via injected stores — no big input lists
     top-bar/           header: character/user menus (edit icons + "New"),
-                       the chat title + its chat-actions ⋮ (settings / clone /
-                       delete) and its chat menu (the list rows = the chat
-                       title + the count, the hint = who + the last date),
+                       the chat title + its chat menu (the whole chat
+                       management: New chat / Chat settings / Compress context
+                       / Clone / Delete + "Switch to another chat…", which
+                       opens the chat-switcher dialog),
                        model chip (menu + edit icons), the 👁 vision chip (the
                        vision-model pick), the 🎨 generator chip (the generators
                        menu: an on/off row + a ✎ per generator, "+ New"), ⋮ menu
                        (Settings + Pictures — the picture browser dialog)
+    chat-switcher-dialog/ the "Switch chat" dialog (the ⋮ menu has no chat
+                       list): every chat as a row (title + count, the hint =
+                       who + the last date) with a search filter over the
+                       titles and the ids (AND over its words) and the open
+                       chat highlighted; state — ChatStore.chatSwitcherOpen
     message-list/      history: empty state, messages, typing indicator
     message-row/       one message: avatar, its words, then the PICTURES OF THE LINE
                        under them (one `.picture` block per id of message().images:
@@ -671,11 +676,21 @@ frontend/              Angular app
                        tiles inside one by their path) and "+ Add picture", which
                        opens the editor for a picture that does not exist yet;
                        state/actions in PictureLibraryStore
-    input-panel/       input: error banner, 📎 attachments, the 🎨 "ask for a
-                       picture" button (opens the request dialog, needs a
-                       generator), the 🖼 "a picture of my disk" button beside it
-                       (always there — a file needs no generator), the 📷
-                       "picture of my turn" button, send;
+    input-panel/       input: error banner, the picture menu — the ONE 📎
+                       button left of the field opens a dropdown (upward) with
+                       the four picture controls: 📎 attach to the user's line,
+                       🎨 ask for a picture (needs a generator), 🖼 a picture
+                       from disk (always there — a file needs no generator),
+                       📷 the picture of the turn (needs a generator, not a
+                       turn — its availability does not depend on whose
+                       message is last);
+                       the menu is local component state (a document click
+                       closes it, an item click bubbles and closes it), opening
+                       it re-probes the generators (`POST /image/status/refresh`
+                       — the availability flag is a probe that can be stale) and
+                       the two hidden file inputs stay OUTSIDE the menu, because
+                       the menu closes while the native file dialog is open;
+                       plus send;
                        orchestrates the "what to send" decision (edit / text;
                        a picture is never sent through the text field)
     new-chat-dialog/   new chat: user + character pick (local selection state)
@@ -926,7 +941,10 @@ override the individual folders; `SILLYTALK_LISTEN` overrides the listen address
   concurrently). This is why the driver carries TWO ids: `key` (the generator's identity — written
   into the picture row's `generator` and shown in the hover hint) and `queueKey` (the queue identity:
   `comfyui:<url>` for ComfyUI, so two generators of one server share one queue). `GET /api/image/status` returns `{ available, comfyUi, pictureLanguages }`
-  for the UI —
+  for the UI, and `POST /api/image/status/refresh` re-runs the probe over the configured
+  generators first and answers with the same shape — the picture menu calls it when it opens,
+  because a probe that ran while a server was still booting would otherwise keep the 🎨 / 📷
+  buttons hidden for the whole session. —
   `available` is true when at least one generator is available and `comfyUi` is what every
   configured server published, as `{ url, models }` entries kept in a static map keyed by the
   server address (so a generator that named a model its server does not have still shows what the
@@ -1161,9 +1179,9 @@ override the individual folders; `SILLYTALK_LISTEN` overrides the listen address
   whose whole content is its picture (the message is skipped only when it would say nothing at
   all: no words AND no picture). At most `ReplyService.maxPicturesPerLine` (2) pictures in ONE
   line, the ones she already owns first, then the ones she asked for.
-- **The picture of the user's turn (📷).** The button appears in the input bar when a generator is
-  available AND it is the user's turn (the last message is a non-error assistant one —
-  `ChatStore.isUserTurn`). One click calls `POST /api/chats/:id/auto-image`, which
+- **The picture of the user's turn (📷).** The item appears in the input bar's picture menu
+  whenever a generator is available — its availability does NOT depend on whose message is last.
+  One click calls `POST /api/chats/:id/auto-image`, which
   **returns immediately** with the chat containing the neutral card of the picture (pending,
   in the CHAT's folder, `generation.source: 'auto'`) — the rest runs in the background
   (`runUserTurnImage`) and the client
@@ -1732,11 +1750,13 @@ that needs the databases resolves them here — the one place allowed to.
   generators of one server read the same address, so the model each points at (with the full URL) is
   the row's hover hint). The **chat title** label (the chat's own `name`, or the date it was created while
   it has no name — `ChatStore.chatTitle` / `helpers.chatTitleOf`; clickable — opens the **chat menu**:
-  new chat + the chat list; wider than the usual dropdown, centered under the label, always visible;
-  a long name gets an ellipsis) with a
-  **chat-actions ⋮ right next to it in the same cell** ("Chat settings…", "Compress context",
-  "Clone chat" and "Delete chat" — the chat
-  management moved out of the label's own menu), and a "⋮" menu (settings only now).
+  the whole chat management — "New chat", "Chat settings…", "Compress context", "Clone chat",
+  "Delete chat" — plus **"Switch to another chat…"**, which opens the chat-switcher dialog: the list
+  of ALL chats with a search filter and the open chat highlighted; a dropdown grows as long as the
+  history is, so the list is a dialog, not menu rows; wider than the usual dropdown, centered under
+  the label, always visible; a long name gets an ellipsis). There is **no chat-actions ⋮ beside the
+  title any more** — every item lives in the title's own menu — and the remaining "⋮" menu holds
+  settings only.
   Opening any one of these menus closes the others —
   they must never overlap. The persona/model menus are single-select (the active row is highlighted,
   no ●/○ mark); the character menu keeps the ●/○ mark (membership is a multi-select toggle) and its
@@ -1746,11 +1766,11 @@ that needs the databases resolves them here — the one place allowed to.
   `Chat.createdAt` is the creation date written once by `ChatsService.create` — the **default title**
   of a nameless chat (`normalize` gives a row without one the date of its first message, or the
   moment it is first read when it is empty, and `list()` carries both fields). The header shows the
-  name, falling back to that date. The chat list in the chat menu shows the SAME title per row
-  (`.chat-item-title`) with the message count under it; who is in the chat and its last-message date
-  moved to the row's hover hint — `helpers.chatHintOf(characters, users, cs)` →
+  name, falling back to that date. The chat-switcher dialog shows the SAME title per row with the
+  message count beside it; who is in the chat and its last-message date
+  live in the row's hover hint — `helpers.chatHintOf(characters, users, cs)` →
   `"<characters> / <persona> · <last message date>"` (the date is dropped for an empty chat), bound
-  as the row's `title` attribute. "Clone chat" (the chat-actions ⋮) calls
+  as the row's `title` attribute. "Clone chat" (the chat title's menu) calls
   `POST /api/chats/:id/clone` → `{ chat }` (`ChatsService.clone`): a new id, a copy of every message,
   the participants / persona / systemSuffix / stylePrompt, the name suffixed " (copy)" (a
   nameless copy stays nameless), and the chat's own picture folder copied into the copy's folder
@@ -1772,14 +1792,14 @@ that needs the databases resolves them here — the one place allowed to.
   the lines it covers; the lines after the marker stay verbatim, and the lines before it stay visible
   to the user but are out of the model's history (`dialogueAfterSummary`). It runs two ways:
   automatically — before a reply, when the dialogue reaches `compressAtFraction` (70%) of the model's
-  context — and on demand, the chat-actions ⋮ → "Compress context" (`POST /api/chats/:id/compress` →
+  context — and on demand, the chat title's menu → "Compress context" (`POST /api/chats/:id/compress` →
   `{ chat, compressed }`, `ReplyService.compressContext`; `compressed` is false when the chat already
   fits inside the verbatim tail). A re-compression folds the PRIOR summary forward (rolling, never
   re-summarizing the whole chat) and replaces the marker, so a chat carries at most one. The marker is
   not a line of dialogue: no author, no bubble — on screen one thin "Context compressed" line. A failed
   compression never costs a reply: the auto path proceeds uncompressed (trimHistory still guards the
   overflow) and the manual route answers the error.
-- **Per-chat settings** (the chat-actions ⋮ → "Chat settings…", `chat-settings-dialog`): the chat's
+- **Per-chat settings** (the chat title's menu → "Chat settings…", `chat-settings-dialog`): the chat's
   **name**, a free-text **system-prompt addition** and the chat's **picture style** (one look for
   every picture of the conversation, `chat-style-input`). Stored on the chat as `Chat.systemSuffix`,
   `Chat.stylePrompt` and `Chat.name`, saved with `PATCH /api/chats/:id` (the only place they are set
@@ -2074,17 +2094,15 @@ that needs the databases resolves them here — the one place allowed to.
   whole new character), so a click that lands a few pixels beside the window must not throw it out —
   the ✕ of the header and the dialog's own Cancel/Save are the only ways out (the image LIGHTBOX is
   not a dialog and still closes on an outside click).
-- **📷 is a turn affordance, not a generator switch.** It shows only when a generator is available
-  AND the last message is a plain assistant answer (`ChatStore.isUserTurn`), so it never competes
-  with the 🎨 dialog, the edit mode, or a turn that already has the user's message in it (the 🖼
-  disk pick is the one picture control that is always there — a file needs no generator and no
-  turn). One
-  click adds the neutral card and the button steps back (the picture is the user's message of the
-  turn now, so it is the characters' turn); the planning and the drawing happen behind the
-  placeholder. Note the two pairs of buttons differ here: 📷 is the one picture control tied to the
-  turn, while 🎨 asks for a picture of the user's OWN line and is there whenever a generator works.
+- **📷 draws the picture of the conversation, not of a turn.** It is one item of the input bar's
+  picture menu (the 📎 button left of the field opens the menu with all four controls) and it shows
+  whenever a generator is available — its availability does NOT depend on whose message is last
+  (the old `ChatStore.isUserTurn` gate is gone: the button used to disappear after the user's own
+  message, which read as "the app broke"). One click adds the neutral card; the planning and the
+  drawing happen behind the placeholder. Note the two pairs of buttons differ here: 📷 hands a
+  picture to the CONVERSATION, while 🎨 asks for a picture of the user's OWN line.
 - Responsive for both desktop and phone. The header is the tight spot (names + date + model + 👁 + 🎨 +
-  two ⋮) and its narrow-screen rules in `top-bar.scss` are a measured budget, not a guess: the names
+  ⋮) and its narrow-screen rules in `top-bar.scss` are a measured budget, not a guess: the names
   keep 44px each (`.name-wrap` must not shrink below its name, or the two names paint over each
   other), the chat-date label ellipsizes to 15vw and the model chip to 14vw (the 🎨 generator chip
   joined the right cluster, so the date and the model each gave up a little), the 👁 and the 🎨 are
@@ -2189,8 +2207,8 @@ that needs the databases resolves them here — the one place allowed to.
   (`inject(...)`) instead of long `input()`/`output()` lists from a parent. `App` is a thin
   shell (shell + `chatStore.bootstrap()` in `ngOnInit`). Split:
   - `ChatStore` — current chat + chat list: messages, `send`/`saveEdit`, the 📎 attachments
-    (`pendingImages`), `isUserTurn` (the last message is a plain assistant answer — the only moment
-    the 📷 button belongs), edit, chat mgmt, new-chat dialog. Injects `ConfigStore` + `UiStore`.
+    (`pendingImages`), edit, chat mgmt, new-chat dialog, the chat-switcher dialog
+    (`chatSwitcherOpen` — the list of all chats with its filter). Injects `ConfigStore` + `UiStore`.
     Editing a message never re-attaches its picture: `startEdit` clears `pendingImages` and
     `saveEdit` patches the text only (the ✎ of a picture does not go through `startEdit` at all — it
     opens the picture editor, whose Save is `ImageStore.savePictureEdit`). After the send the store
@@ -2227,7 +2245,7 @@ that needs the databases resolves them here — the one place allowed to.
     back through `ChatStore.applyChat()`. The "what to send" decision (edit → `saveEdit`,
     else → `send`) is orchestrated by `InputPanel`, which is what keeps the
     graph acyclic — `ChatStore` never reads `ImageStore` (the 🎨 / 🖼 / 📷 buttons live in
-    `InputPanel` too and ask `ChatStore.isUserTurn()` and `ImageStore.canGen()` there; a
+    `InputPanel` too and ask `ImageStore.canGen()` there; a
     picture never goes through the text field, so there is no gen-mode branch any more).
     The picture editor's own LLM
     buttons call `ApiService` directly (`describePictureFromChat` /
@@ -2385,21 +2403,30 @@ that needs the databases resolves them here — the one place allowed to.
   `char-edit`/`user-edit`/`model-edit` (the ✎ row icons), `new-character`/`new-persona`/`new-model`
   (the "+ New" buttons), `user-option-row`/`model-option-row` (a row wrapper), `chat-date` (the
   chat-title label — the chat name, or the creation date while it has no name — that opens the chat
-  menu) with a **chat-actions ⋮ right next to it in the
-  same cell** (`chat-dots` — `chat-settings` "Chat settings…", `compress-context` "Compress context",
-  `clone-chat` "Clone chat" and `delete-chat` live in its dropdown,
-  not in the label's own menu), `new-chat` / `new-chat-dialog` / `new-chat-confirm`, `user-name`,
+  menu; its dropdown holds the whole chat management: `new-chat`, `chat-settings` "Chat settings…",
+  `compress-context` "Compress context", `clone-chat` "Clone chat", `delete-chat` and
+  `chat-switcher` "Switch to another chat…"). There is **no `chat-dots` any more**. The switcher
+  item opens the chat-switcher dialog: `chat-switcher-dialog` (its body),
+  `chat-switcher-filter` (the search over the titles and the ids), `chat-switcher-row` (one chat;
+  `.active` + a "current" mark = the open chat), `chat-switcher-empty` (nothing matched) and
+  `chat-switcher-close` (the ✕ in the modal head), `new-chat` / `new-chat-dialog` / `new-chat-confirm`, `user-name`,
   `settings`, `history`, `message`, `msg-sender`, `msg-edit` (the ✎ of a message —
   a text message goes into the bottom field's edit mode, a NEUTRAL card opens the
   picture editor for the picture it is), `input`, `send` (➤ normally; ✕
-  while a reply is generating — it is the cancel then), `attach`,
-  `ask-picture` (the 🎨 button — it opens the request dialog, and with it
-  `picture-ask-dialog` / `picture-ask-text` / `picture-ask-ok` / `picture-ask-cancel`),
-  `chat-picture` (the 🖼 disk pick, a `<label>` wrapping a hidden single-file input —
-  a test drives it with `setInputFiles('[data-testid=chat-picture] input', file)`, and a
-  `{ name, mimeType, buffer }` payload works too; always visible, a file needs no
-  generator),
-  `auto-image` (the 📷 picture of the user's turn; only on the user's turn),
+  while a reply is generating — it is the cancel then). The four picture
+  controls live in a menu behind the ONE 📎 button left of the field:
+  `add-menu` is the trigger (a click opens the dropdown, an item click closes
+  it), `attach-menu` the dropdown itself; inside it — `attach` (📎 attach to
+  the user's line), `ask-picture` (🎨 — it opens the request dialog, and with
+  it `picture-ask-dialog` / `picture-ask-text` / `picture-ask-ok` /
+  `picture-ask-cancel`), `chat-picture` (🖼 the disk pick) and `auto-image`
+  (📷 the picture of the conversation; needs a generator, not a turn). A test clicks
+  an item through the `openPictureMenu` helper in `ux-explore.spec.ts`; the
+  two hidden file inputs are ALWAYS mounted (outside the menu, testids
+  `attach-input` / `chat-picture-input`), so a test drives a disk pick with
+  `setInputFiles('[data-testid=chat-picture-input]', file)` without opening
+  the menu — and a `{ name, mimeType, buffer }` payload works too; a file
+  needs no generator.
   `error-banner`, `typing`. **A picture is `image-card` when it is the neutral card of
   the 🖼 / 📷 buttons and `line-picture` when it rides inside somebody's line** — the
   testid says whose line it is, so a test of a 📎 attach or a character's marker looks

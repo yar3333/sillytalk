@@ -348,6 +348,50 @@ test('a new chat from the menu', async ({ page }) => {
   await page.screenshot({ path: `${SHOTS}/05-new-chat.png` });
 });
 
+// The chat title's menu holds the chat management and "Switch to another
+// chat…": the list of ALL chats is a dialog of its own now — a search filter
+// and the currently open chat highlighted, because a dropdown grows as long
+// as the history is.
+test('switching chats: the switcher dialog with the list, the filter and the current highlight', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await expect(page.getByTestId('char-name')).toBeVisible();
+
+  // A second chat so the list has something to switch to — created through the
+  // API: this test is about the switcher, not about the creation flow above.
+  const chars = (await (await fetch(`${API}/characters`)).json()) as Array<{ id: string }>;
+  const persons = (await (await fetch(`${API}/persons`)).json()) as Array<{ id: string }>;
+  await fetch(`${API}/chats`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ characterIds: [chars[0].id], userId: persons[0].id }),
+  });
+
+  await page.getByTestId('chat-date').click();
+  await page.getByTestId('chat-switcher').click();
+  const dialog = page.getByTestId('chat-switcher-dialog');
+  await expect(dialog).toBeVisible();
+  const rows = page.getByTestId('chat-switcher-row');
+  await expect(rows).toHaveCount(2);
+  // The open chat is the highlighted one, with its "current" mark
+  const currentRow = rows.filter({ hasText: 'current' });
+  await expect(currentRow).toHaveCount(1);
+  await expect(currentRow).toHaveClass(/active/);
+  await page.screenshot({ path: `${SHOTS}/13a-chat-switcher.png` });
+
+  // The filter is an AND over its words: a phrase nothing carries empties the
+  // list ("no chat matches" state), clearing it brings the rows back.
+  await page.getByTestId('chat-switcher-filter').fill('nothing carries these words');
+  await expect(page.getByTestId('chat-switcher-empty')).toBeVisible();
+  await page.getByTestId('chat-switcher-filter').fill('');
+  await expect(rows).toHaveCount(2);
+
+  // Clicking the open chat only closes the dialog
+  await currentRow.click();
+  await expect(dialog).toBeHidden();
+});
+
 test('a group chat: two characters reply in turn', async ({ page }) => {
   await page.goto('/');
   await expect(page.getByTestId('char-name')).toBeVisible();
@@ -754,7 +798,7 @@ test('the sampling of a model: five fields, each of them optional', async ({ pag
 
   // The chat settings dialog is where the sampling used to live; nothing of it
   // is left there.
-  await page.getByTestId('chat-dots').click();
+  await page.getByTestId('chat-date').click();
   await page.getByTestId('chat-settings').click();
   await expect(page.getByTestId('chat-settings-dialog')).toBeVisible();
   for (const old of ['chat-temp-input', 'chat-minp-input', 'chat-reppen-input']) {
@@ -863,7 +907,9 @@ test('the ID of a chat: the creation date by default, renamed with its pictures 
   // and a chat rename has nothing to move there). The bytes are random so the
   // de-dup by content cannot mistake this picture for one of an earlier run.
   const png = makePng(64, 48, Math.floor(Math.random() * 256), Math.floor(Math.random() * 256), 90);
-  await page.setInputFiles('[data-testid=chat-picture] input', {
+  // The hidden file input of the 🖼 menu item stays mounted for the whole life
+  // of the component, so setInputFiles drives it without opening the menu.
+  await page.setInputFiles('[data-testid=chat-picture-input]', {
     name: 'a-red-circle.png',
     mimeType: 'image/png',
     buffer: png,
@@ -884,7 +930,7 @@ test('the ID of a chat: the creation date by default, renamed with its pictures 
 
   // ---- the chat settings dialog carries the ID; Rename is dead until the
   // field says another folder name, and Save alone does not move anything ----
-  await page.getByTestId('chat-dots').click();
+  await page.getByTestId('chat-date').click();
   await page.getByTestId('chat-settings').click();
   const idField = page.getByTestId('chat-id-input');
   await expect(idField).toHaveValue(oldId);
@@ -898,7 +944,7 @@ test('the ID of a chat: the creation date by default, renamed with its pictures 
   expect(listSaved.map((c) => c.id)).toEqual([oldId]);
 
   // ---- the explicit Rename: the folder move ----
-  await page.getByTestId('chat-dots').click();
+  await page.getByTestId('chat-date').click();
   await page.getByTestId('chat-settings').click();
   await expect(idField).toHaveValue(oldId);
   await idField.fill('harbour-talk');

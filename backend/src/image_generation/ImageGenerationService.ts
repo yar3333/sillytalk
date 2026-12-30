@@ -146,6 +146,15 @@ export class ImageGenerationService {
     return this.availableDrivers;
   }
 
+  // Re-runs the availability probe over the generators the config currently
+  // holds. The startup probe can race a server that was still booting, and a
+  // probe that says "unavailable" stays that way until something re-runs it —
+  // the picture menu asks for this when it opens, so the 🎨 /  buttons of
+  // the input bar reflect reality instead of the moment the app started.
+  async refreshStatus(): Promise<void> {
+    await this.refreshAvailableGenerators(this.configuration.loadConfig().imageGenerators);
+  }
+
   // ---- prompts ----
 
   // The generation prompts are always in English: if the text has Cyrillic,

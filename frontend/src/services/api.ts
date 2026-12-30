@@ -192,6 +192,15 @@ export interface PictureLanguage {
   name: string;
 }
 
+// The answer of GET /image/status and POST /image/status/refresh: whether any
+// enabled generator answers, what each ComfyUI server offers and the languages
+// a picture's description can be written in.
+export interface ImageGenStatus {
+  available: boolean;
+  comfyUi?: ComfyUiServerCatalogue[];
+  pictureLanguages?: PictureLanguage[];
+}
+
 export interface ChatMessage {
   id: string;
   role: 'user' | 'assistant';
@@ -815,16 +824,16 @@ export class ApiService {
   // each ComfyUI server offers (its address, and per model its sizes, its model
   // file and its LoRA folder — so nothing here has to be typed by hand) and the
   // languages a picture's description can be written in.
-  imageStatus(): Promise<{
-    available: boolean;
-    comfyUi?: ComfyUiServerCatalogue[];
-    pictureLanguages?: PictureLanguage[];
-  }> {
-    return this.req<{
-      available: boolean;
-      comfyUi?: ComfyUiServerCatalogue[];
-      pictureLanguages?: PictureLanguage[];
-    }>('/image/status');
+  imageStatus(): Promise<ImageGenStatus> {
+    return this.req<ImageGenStatus>('/image/status');
+  }
+
+  // The same answer as imageStatus(), but the server re-probes the generators
+  // first. The picture menu calls it when it opens: a probe that ran while a
+  // server was still booting must not keep the 🎨 / 📷 buttons hidden for the
+  // whole session.
+  refreshImageStatus(): Promise<ImageGenStatus> {
+    return this.req<ImageGenStatus>('/image/status/refresh', { method: 'POST' });
   }
 
   // The URL of an image by its id (a path relative to the data folder).

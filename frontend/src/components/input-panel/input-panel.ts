@@ -1,11 +1,13 @@
-import { Component, ElementRef, ViewChild, effect, inject } from '@angular/core';
+import { Component, ElementRef, OnDestroy, OnInit, ViewChild, effect, inject, signal } from '@angular/core';
 import { ApiService } from '../../services/api';
 import { ChatStore } from '../../services/chat-store';
+import { ConfigStore } from '../../services/config-store';
 import { ImageStore } from '../../services/image-store';
 import { UiStore } from '../../services/ui-store';
 
-// The input panel: the error banner, the editing bar, the picture buttons, the
-// attached images and the "📎 / 🎨 / 🖼 / 📷 / textarea / send" row.
+// The input panel: the error banner, the editing bar, the picture menu (the
+// four picture controls behind the one button), the attached images and the
+// "📎 menu / textarea / send" row.
 // The chat state — ChatStore, the picture domain — ImageStore, the
 // error banner — UiStore. This component orchestrates the "what to send"
 // decision: edit -> ChatStore.saveEdit, otherwise -> ChatStore.send (which is
@@ -51,53 +53,100 @@ import { UiStore } from '../../services/ui-store';
         </div>
       }
       <div class="input-row">
-        <!-- FOUR picture controls, in two pairs. The first pair puts a picture
-             INSIDE the user's own line (📎 a file they show, 🎨 a picture they
-             ask for in words) and files its bytes in the persona's folder,
-             because the id of a picture is what says whose it is. The second
-             pair hands a picture to the CONVERSATION instead: a message of its
-             own that belongs to nobody (🖼 a file from disk, 📷 the picture of
-             the turn), filed in the chat's folder. -->
-        <label class="icon-btn" data-testid="attach" title="Attach a picture to YOUR message: it shows right under your words and is saved as a picture of your persona.">
-          📎
-          <input type="file" hidden multiple accept="image/*" (change)="onFiles($event)" />
-        </label>
-        @if (imageStore.canGen()) {
-          <!-- A picture the user asks for: they describe it in their own words
-               and language, the model turns those words into a drawing prompt
-               plus the reference pictures and the generator draws it — all in
-               the background. The sentence they wrote stays the picture's
-               caption and the picture rides in THEIR message. -->
+        <!-- The picture controls live behind this ONE button: its menu holds
+             the two pairs. The first pair puts a picture INSIDE the user's own
+             line (📎 a file they show, 🎨 a picture they ask for in words) and
+             files its bytes in the persona's folder, because the id of a
+             picture is what says whose it is. The second pair hands a picture
+             to the CONVERSATION instead: a message of its own that belongs to
+             nobody (🖼 a file from disk, 📷 the picture of the turn), filed in
+             the chat's folder. The two hidden file inputs stay OUTSIDE the
+             menu on purpose: the menu closes when an item is clicked (the
+             file dialog opens after it), and an input unmounted before the
+             user picks a file would lose the choice. -->
+        <span class="attach-wrap">
           <button
             class="icon-btn"
-            data-testid="ask-picture"
-            title="Ask for a picture in your own words: it is drawn in the background and added to YOUR message, saved as a picture of your persona."
-            (click)="imageStore.openPictureRequest()"
+            data-testid="add-menu"
+            title="Add a picture"
+            (click)="$event.stopPropagation(); openPictureMenu()"
           >
-            🎨
+            📎
           </button>
-        }
-        <!-- The other kind of picture message: the file already exists and the
-             conversation owns it. Nothing is generated, so no generator needed,
-             and the field keeps whatever the user was typing. -->
-        <label class="icon-btn" data-testid="chat-picture" title="Add a picture from your disk as a message of its own: the conversation owns it, so it is saved in the chat's folder.">
-          🖼
-          <input type="file" hidden accept="image/*" (change)="onPictureFile($event)" />
-        </label>
-        @if (imageStore.canGen() && chatStore.isUserTurn()) {
-          <!-- The user's turn: the model looks over the dialogue, decides what
-               picture fits it, and the generator draws it — all in the
-               background, so typing and sending are not blocked. -->
-          <button
-            class="icon-btn"
-            data-testid="auto-image"
-            [disabled]="imageStore.requestingTurnImage()"
-            title="Let the model plan a picture for this turn from the dialogue: it becomes a message of its own, saved in the chat's folder."
-            (click)="imageStore.requestTurnImage()"
-          >
-            {{ imageStore.requestingTurnImage() ? '…' : '📷' }}
-          </button>
-        }
+          @if (attachMenuOpen()) {
+            <div class="dropdown attach-menu" data-testid="attach-menu">
+              <div class="dropdown-title">Add a picture</div>
+              <button
+                class="opt"
+                data-testid="attach"
+                title="Attach a picture to YOUR message: it shows right under your words and is saved as a picture of your persona."
+                (click)="pickAttachFiles()"
+              >
+                📎 Attach to your message…
+              </button>
+              @if (imageStore.canGen()) {
+                <!-- A picture the user asks for: they describe it in their own
+                     words and language, the model turns those words into a
+                     drawing prompt plus the reference pictures and the
+                     generator draws it — all in the background. The sentence
+                     they wrote stays the picture's caption and the picture
+                     rides in THEIR message. -->
+                <button
+                  class="opt"
+                  data-testid="ask-picture"
+                  title="Ask for a picture in your own words: it is drawn in the background and added to YOUR message, saved as a picture of your persona."
+                  (click)="imageStore.openPictureRequest()"
+                >
+                  🎨 Ask for a picture…
+                </button>
+              }
+              <!-- The other kind of picture message: the file already exists
+                   and the conversation owns it. Nothing is generated, so no
+                   generator needed, and the field keeps whatever the user was
+                   typing. -->
+              <button
+                class="opt"
+                data-testid="chat-picture"
+                title="Add a picture from your disk as a message of its own: the conversation owns it, so it is saved in the chat's folder."
+                (click)="pickPictureFile()"
+              >
+                🖼 Add a picture from disk…
+              </button>
+              @if (imageStore.canGen()) {
+                <!-- The model looks over the dialogue, decides what picture
+                     fits it, and the generator draws it — all in the
+                     background, so typing and sending are not blocked. Its
+                     availability does NOT depend on whose message is last. -->
+                <button
+                  class="opt"
+                  data-testid="auto-image"
+                  [disabled]="imageStore.requestingTurnImage()"
+                  title="Let the model plan a picture from the dialogue and add it to the conversation as a message of its own, saved in the chat's folder."
+                  (click)="imageStore.requestTurnImage()"
+                >
+                  📷 A picture of the conversation…
+                </button>
+              }
+            </div>
+          }
+          <input
+            #attachInput
+            data-testid="attach-input"
+            type="file"
+            hidden
+            multiple
+            accept="image/*"
+            (change)="onFiles($event)"
+          />
+          <input
+            #picInput
+            data-testid="chat-picture-input"
+            type="file"
+            hidden
+            accept="image/*"
+            (change)="onPictureFile($event)"
+          />
+        </span>
         <textarea
           #ta
           data-testid="input"
@@ -121,12 +170,51 @@ import { UiStore } from '../../services/ui-store';
   `,
   styleUrl: './input-panel.scss',
 })
-export class InputPanel {
+export class InputPanel implements OnInit, OnDestroy {
   @ViewChild('ta') private taEl?: ElementRef<HTMLTextAreaElement>;
+  @ViewChild('attachInput') private attachInput?: ElementRef<HTMLInputElement>;
+  @ViewChild('picInput') private picInput?: ElementRef<HTMLInputElement>;
   private api = inject(ApiService);
   readonly chatStore = inject(ChatStore);
+  readonly configStore = inject(ConfigStore);
   readonly imageStore = inject(ImageStore);
   readonly ui = inject(UiStore);
+
+  // The picture menu — local state of this component, the way the header's
+  // dropdowns are: a click away (document) closes it; an item click bubbles
+  // to document, so the menu closes by itself after a selection.
+  readonly attachMenuOpen = signal(false);
+  private onDocClick = () => this.attachMenuOpen.set(false);
+
+  // The trigger: opens the menu AND re-probes the generators — the
+  // availability flag is a probe that can be stale (a server still booting
+  // when the app started), so the 🎨 / 📷 items must reflect reality, not the
+  // moment the app booted. Fire-and-forget: the menu opens now and the items
+  // appear or stay hidden when the answer lands.
+  openPictureMenu(): void {
+    const opening = !this.attachMenuOpen();
+    this.attachMenuOpen.set(opening);
+    if (opening) this.configStore.refreshImageGenStatus();
+  }
+
+  ngOnInit(): void {
+    document.addEventListener('click', this.onDocClick);
+  }
+
+  ngOnDestroy(): void {
+    document.removeEventListener('click', this.onDocClick);
+  }
+
+  // The 📎 / 🖼 menu items: they only open the file dialog — the hidden input
+  // stays mounted for the whole life of the component, because the menu
+  // closes while the (native, asynchronous) file dialog is open.
+  pickAttachFiles(): void {
+    this.attachInput?.nativeElement.click();
+  }
+
+  pickPictureFile(): void {
+    this.picInput?.nativeElement.click();
+  }
 
   constructor() {
     // Editing from the history: chatStore sets editTargetId — we substitute
@@ -231,9 +319,9 @@ export class InputPanel {
     this.chatStore.onImagesAdded(urls);
   }
 
-  // The 🖼 button: one file becomes a picture of this conversation right away —
-  // it is a message of its own, not part of the text being typed, so there is
-  // nothing to wait for and the field keeps whatever the user wrote in it.
+  // The 🖼 menu item: one file becomes a picture of this conversation right
+  // away — it is a message of its own, not part of the text being typed, so
+  // there is nothing to wait for and the field keeps whatever the user wrote.
   async onPictureFile(e: Event): Promise<void> {
     const input = e.target as HTMLInputElement;
     const file = input.files?.[0];

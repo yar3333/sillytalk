@@ -1,0 +1,83 @@
+/* The "Switch chat" dialog: the modal body (the header and the backdrop —
+   in app.scss). The field styling is the settings-dialog copy (dark field,
+   accent focus) and the row highlight is the .opt.active tint — the styles do
+   not cross the component boundary, so they have their own copies here. */
+
+.switcher-body {
+  display: flex;
+  flex-direction: column;
+  padding: 12px 16px 16px;
+  min-height: 0;
+  max-height: 60vh;
+}
+
+.switcher-filter {
+  flex: 0 0 auto;
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px 10px;
+  color: var(--text);
+  font-size: 14px;
+  margin-bottom: 10px;
+}
+.switcher-filter:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.switcher-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+/* One chat row: the title (its name, or the creation date while it has none)
+   on the left, the "current" mark and the message count on the right. The
+   hint (who is in it and when it last spoke) is the row's title attribute. */
+.switcher-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  text-align: left;
+  background: transparent;
+  border: none;
+  color: var(--text);
+  padding: 8px 10px;
+  border-radius: 8px;
+  font-size: 14px;
+}
+.switcher-row:hover {
+  background: rgba(255, 255, 255, 0.07);
+}
+/* the currently open chat is highlighted, never just distinguishable */
+.switcher-row.active {
+  background: rgba(79, 140, 255, 0.14);
+}
+
+.switcher-row-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.switcher-row-meta {
+  flex: 0 0 auto;
+  display: inline-flex;
+  gap: 8px;
+  align-items: baseline;
+  font-size: 11px;
+  color: var(--muted);
+}
+.switcher-current {
+  color: var(--accent);
+}
+
+.switcher-empty {
+  padding: 16px 10px;
+  text-align: center;
+  color: var(--muted);
+  font-size: 13px;
+}

@@ -120,11 +120,54 @@
   background: rgba(79, 140, 255, 0.18);
   border-color: var(--accent);
 }
-.icon-btn input {
+
+/* The picture menu: the four picture controls live behind the one trigger
+   button. The dropdown opens UPWARD — the button sits at the bottom of the
+   screen. (A self-contained copy of the header's dropdown styles: component
+   styles never reach across components.) */
+.attach-wrap {
+  position: relative;
+  flex: 0 0 auto;
+}
+.attach-menu {
   position: absolute;
-  inset: 0;
-  opacity: 0;
+  bottom: 48px; /* above the 40px trigger button + the row gap */
+  left: 0;
+  width: 260px;
+  max-height: 60vh;
+  overflow-y: auto;
+  background: var(--menu);
+  border: 1px solid var(--border-2);
+  border-radius: 10px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.7);
+  padding: 6px;
+  z-index: 30;
+}
+.dropdown-title {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  color: var(--muted);
+  padding: 6px 8px 2px;
+}
+.opt {
+  display: block;
+  width: 100%;
+  text-align: left;
+  background: transparent;
+  border: none;
+  color: var(--text);
+  padding: 8px 10px;
+  border-radius: 8px;
+  font-size: 14px;
   cursor: pointer;
+}
+.opt:hover {
+  background: rgba(255, 255, 255, 0.07);
+}
+.opt:disabled {
+  opacity: 0.4;
+  cursor: default;
 }
 
 textarea {

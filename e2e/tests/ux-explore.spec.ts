@@ -140,11 +140,19 @@ async function openApp(page: Page): Promise<void> {
   await expect(page.getByTestId('input')).toBeVisible();
 }
 
-// The 🎨 button: it opens the dialog where the user describes the picture they
-// want in their own words and presses OK. OK does not wait for the drawing — the
-// server answers with the card and the picture arrives behind it — so this helper
-// only fires the request; the test reads the card.
+// The four picture controls live in a menu behind the ONE button at the left
+// of the input (📎). A test that clicks one of the controls opens the menu
+// first; the menu closes by itself when an item is clicked.
+async function openPictureMenu(page: Page): Promise<void> {
+  await page.getByTestId('add-menu').click();
+}
+
+// The 🎨 menu item: it opens the dialog where the user describes the picture
+// they want in their own words and presses OK. OK does not wait for the
+// drawing — the server answers with the card and the picture arrives behind
+// it — so this helper only fires the request; the test reads the card.
 async function askForPicture(page: Page, request: string): Promise<void> {
+  await openPictureMenu(page);
   await page.getByTestId('ask-picture').click();
   await expect(page.getByTestId('picture-ask-dialog')).toBeVisible();
   await page.getByTestId('picture-ask-text').fill(request);
@@ -152,9 +160,11 @@ async function askForPicture(page: Page, request: string): Promise<void> {
   await expect(page.getByTestId('picture-ask-dialog')).toBeHidden();
 }
 
-// The 🖼 button: a picture file of the user's disk joins the conversation.
+// The 🖼 menu item: a picture file of the user's disk joins the conversation.
+// The hidden file input stays mounted for the whole life of the component, so
+// setInputFiles drives it without opening the menu.
 async function addPictureFile(page: Page, file: string): Promise<void> {
-  await page.setInputFiles('[data-testid=chat-picture] input', file);
+  await page.setInputFiles('[data-testid=chat-picture-input]', file);
 }
 
 const assistantMsgs = (page: Page) => page.locator('.msg:not(.user):not(.error)');
@@ -499,7 +509,7 @@ test('UX 09: attachments — preview, remove, the picture inside the user messag
   fs.writeFileSync(attach, makePng(240, 160, 200, 120, 40));
   await setDelay(300);
   await openApp(page);
-  await page.setInputFiles('[data-testid=attach] input', attach);
+  await page.setInputFiles('[data-testid=attach-input]', attach);
   await expect(page.locator('.pending-thumb')).toBeVisible();
   await page.screenshot({ path: `${SHOTS}/ux-09a-attached.png` });
   await page.locator('.thumb-x').click();
@@ -507,7 +517,7 @@ test('UX 09: attachments — preview, remove, the picture inside the user messag
   // Re-attach and send: it is ONE message of theirs — the words they typed and
   // the picture under them. A picture a person shows is part of their line, not
   // a card of its own beside it (that is what the 🖼 / 📷 buttons are for).
-  await page.setInputFiles('[data-testid=attach] input', attach);
+  await page.setInputFiles('[data-testid=attach-input]', attach);
   await page.getByTestId('input').fill('Look at this picture');
   await page.getByTestId('send').click();
   const line = linePicRows(page).first();
@@ -535,7 +545,7 @@ test('UX 09: attachments — preview, remove, the picture inside the user messag
   // prints no empty bubble above it. It has to wait for its turn: during a
   // generation the send button is the cancel, so the reply above finishes first.
   fs.writeFileSync(path.join(ASSETS, 'attach2.png'), makePng(200, 120, 20, 90, 210));
-  await page.setInputFiles('[data-testid=attach] input', path.join(ASSETS, 'attach2.png'));
+  await page.setInputFiles('[data-testid=attach-input]', path.join(ASSETS, 'attach2.png'));
   await page.getByTestId('send').click();
   await expect(linePics(page)).toHaveCount(2, { timeout: 15000 });
   expect(await blockOrder(linePicRows(page).last())).toEqual(['picture']);
@@ -546,9 +556,12 @@ test('UX 10: asking for a picture — the dialog, pending, ready; cancel -> brok
   page,
 }) => {
   await openApp(page);
-  // The 🎨 of the input bar is a request for a picture, not a literal prompt: it
-  // opens the dialog where the user says in their own words what the picture
-  // should show. The 🖼 beside it takes a file from disk and needs no generator.
+  // The picture controls live in the menu behind the 📎 button of the input
+  // bar. The 🎨 item is a request for a picture, not a literal prompt: it opens
+  // the dialog where the user says in their own words what the picture should
+  // show. The 🖼 item takes a file from disk and needs no generator.
+  await expect(page.getByTestId('add-menu')).toBeVisible();
+  await openPictureMenu(page);
   await expect(page.getByTestId('ask-picture')).toBeVisible();
   await expect(page.getByTestId('chat-picture')).toBeVisible();
   await page.getByTestId('ask-picture').click();
@@ -803,12 +816,15 @@ test('UX 11: the picture of the user turn (the 📷 button)', async ({ page }) =
   // plan stage two built from it.
   await setPictureDescription('Alice holds up a red circle, proud of it');
   await openApp(page);
-  // The button belongs to the user turn only: an empty chat has none.
-  await expect(page.getByTestId('auto-image')).toHaveCount(0);
+  // The item's availability does not depend on whose message is last: it is in
+  // the menu from the start, as long as a generator is available.
+  await openPictureMenu(page);
+  await expect(page.getByTestId('auto-image')).toBeVisible();
   await page.getByTestId('input').fill('Tell me about the weather');
   await page.getByTestId('send').click();
   await expect(assistantMsgs(page).first()).toBeVisible({ timeout: 15000 });
-  // Now it is the user's turn — the 📷 appeared.
+  // …and it is still there after the characters answered.
+  await openPictureMenu(page);
   await expect(page.getByTestId('auto-image')).toBeVisible();
   await page.screenshot({ path: `${SHOTS}/ux-11a-turn-button.png` });
 
@@ -840,9 +856,10 @@ test('UX 11: the picture of the user turn (the 📷 button)', async ({ page }) =
   expect(llm?.lastPlanRequest()?.text ?? '').toContain('Alice holds up a red circle');
   await page.screenshot({ path: `${SHOTS}/ux-11c-planned-picture.png` });
 
-  // The picture is the user's own message now, so it is the characters' turn:
-  // the 📷 steps back until they answer.
-  await expect(page.getByTestId('auto-image')).toHaveCount(0);
+  // The picture is the user's own message now; the 📷 item does not step back —
+  // its availability does not depend on whose message is last.
+  await openPictureMenu(page);
+  await expect(page.getByTestId('auto-image')).toBeVisible();
 });
 
 test('UX 11b: a plan the model cannot make leaves a broken card, not a dead one', async ({
@@ -854,6 +871,7 @@ test('UX 11b: a plan the model cannot make leaves a broken card, not a dead one'
   await page.getByTestId('input').fill('Hi!');
   await page.getByTestId('send').click();
   await expect(assistantMsgs(page).first()).toBeVisible({ timeout: 15000 });
+  await openPictureMenu(page);
   await page.getByTestId('auto-image').click();
   await expect(page.getByTestId('img-pending')).toBeVisible({ timeout: 10000 });
   // The placeholder never hangs: it becomes the broken card with the reason
@@ -1071,6 +1089,7 @@ test('UX 17: a person is drawn from their own pictures, never from their name', 
   await page.getByTestId('input').fill('What are you doing this evening?');
   await page.getByTestId('send').click();
   await expect(assistantMsgs(page).first()).toBeVisible({ timeout: 15000 });
+  await openPictureMenu(page);
   await page.getByTestId('auto-image').click();
   await expect(cardImages(page).first()).toBeVisible({ timeout: 30000 });
   await page.screenshot({ path: `${SHOTS}/ux-17-person-from-her-own-photo.png` });
@@ -1101,6 +1120,7 @@ test('UX 18: the picture style of the chat is drawn into every picture', async (
   const chatId = ((await api('/chats')) as Array<{ id: string }>)[0].id;
   await api(`/chats/${chatId}`, 'PATCH', { stylePrompt: 'watercolour, soft edges' });
 
+  await openPictureMenu(page);
   await page.getByTestId('auto-image').click();
   await expect(cardImages(page).first()).toBeVisible({ timeout: 30000 });
   const sent = comfy?.prompts() ?? [];
@@ -1202,6 +1222,7 @@ test('UX 20: the picture grid edits a picture through the one dialog', async ({ 
   const chatId = ((await api('/chats')) as Array<{ id: string }>)[0].id;
 
   // One picture, drawn for the user's turn, ready in the chat.
+  await openPictureMenu(page);
   await page.getByTestId('auto-image').click();
   await expect(cardImages(page).first()).toBeVisible({ timeout: 30000 });
   await page.screenshot({ path: `${SHOTS}/ux-20a-chat-card.png` });

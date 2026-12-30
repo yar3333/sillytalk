@@ -1,9 +1,9 @@
 import { Component, OnDestroy, OnInit, inject, signal } from '@angular/core';
-import { ChatSummary, ImageGenerator } from '../../services/api';
+import { ImageGenerator } from '../../services/api';
 import { ConfigStore } from '../../services/config-store';
 import { ChatStore } from '../../services/chat-store';
 import { PictureLibraryStore } from '../../services/picture-library-store';
-import { chatHintOf, chatTitleOf, hostPortOf, messageCountLabel } from '../../services/helpers';
+import { hostPortOf } from '../../services/helpers';
 
 // The header: character / persona (dropdown menus), the chat title and model,
 // the "⋮" menu.
@@ -130,10 +130,12 @@ import { chatHintOf, chatTitleOf, hostPortOf, messageCountLabel } from '../../se
       </div>
 
       <!-- The chat menu: the chat's title (its name, or the creation date while
-           it has no name) opens it (the chat-management items moved out of the
-           ⋮ menu). It is wider than the usual dropdown.
-           The chat-actions ⋮ (settings / clone / delete) lives INSIDE the same
-           cell — no gap between the title and the dots. -->
+           it has no name) opens it — it holds the whole chat management now
+           (the ⋮ beside the title is gone). The list of all chats is NOT here:
+           "Switch to another chat" opens a dialog with the list and a search
+           filter instead, because a dropdown grows as long as the history is.
+           Clicks on the rows bubble to the title's handler, which closes the
+           menu — no stopPropagation on the items. -->
       <span
         class="chat-date"
         data-testid="chat-date"
@@ -141,80 +143,49 @@ import { chatHintOf, chatTitleOf, hostPortOf, messageCountLabel } from '../../se
         (click)="$event.stopPropagation(); toggleChatMenu()"
       >
         <span class="chat-date-label">{{ chatStore.chatTitle() || 'Chat' }}</span>
-        <span class="chat-dots-wrap">
-          <button
-            class="dots"
-            data-testid="chat-dots"
-            title="Chat actions"
-            (click)="$event.stopPropagation(); toggleChatDots()"
-          >
-            ⋮
-          </button>
-          @if (chatDotsOpen()) {
-            <div class="dropdown">
-              <!-- stopPropagation: the dropdown lives INSIDE the .chat-date
-                   cell — without it the click bubbles to the date's handler
-                   and opens the chat menu (e.g. after "cancel" in the delete
-                   confirm the menu popped open). -->
-              <button
-                class="opt"
-                data-testid="chat-settings"
-                (click)="$event.stopPropagation(); chatDotsOpen.set(false); chatStore.openChatSettings()"
-              >
-                Chat settings…
-              </button>
-              <button
-                class="opt"
-                data-testid="compress-context"
-                [disabled]="chatStore.compressing()"
-                [title]="
-                  chatStore.compressing()
-                    ? 'Compressing…'
-                    : 'Fold the older messages into a summary so the context stays small; the most recent lines stay as they are'
-                "
-                (click)="$event.stopPropagation(); chatDotsOpen.set(false); chatStore.compressContext()"
-              >
-                {{ chatStore.compressing() ? 'Compressing…' : 'Compress context' }}
-              </button>
-              <button
-                class="opt"
-                data-testid="clone-chat"
-                (click)="$event.stopPropagation(); chatDotsOpen.set(false); chatStore.cloneCurrentChat()"
-              >
-                Clone chat
-              </button>
-              <button
-                class="opt danger"
-                data-testid="delete-chat"
-                (click)="$event.stopPropagation(); chatDotsOpen.set(false); chatStore.deleteCurrentChat()"
-              >
-                Delete chat
-              </button>
-            </div>
-          }
-        </span>
         @if (chatMenuOpen()) {
           <div class="dropdown chat-dropdown">
             <button class="opt" data-testid="new-chat" (click)="chatStore.newChat()">New chat</button>
-            <div class="dropdown-title">Chats</div>
-            <div class="chat-list">
-              @for (cs of chatStore.chats(); track cs.id) {
-                <!-- The row shows the chat's title (its name, or the creation
-                     date while it has none); who is in the chat and when it
-                     last spoke is the hover hint. -->
-                <button
-                  class="opt"
-                  [class.active]="chatStore.chat()?.id === cs.id"
-                  [title]="chatHint(cs)"
-                  (click)="chatStore.openChat(cs.id)"
-                >
-                  <span class="chat-item-name">
-                    <span class="chat-item-title">{{ chatTitle(cs) }}</span>
-                  </span>
-                  <span class="chat-item-meta">{{ messageCount(cs.messageCount) }}</span>
-                </button>
-              }
-            </div>
+            <div class="sep"></div>
+            <button
+              class="opt"
+              data-testid="chat-settings"
+              (click)="chatStore.openChatSettings()"
+            >
+              Chat settings…
+            </button>
+            <button
+              class="opt"
+              data-testid="compress-context"
+              [disabled]="chatStore.compressing()"
+              [title]="
+                chatStore.compressing()
+                  ? 'Compressing…'
+                  : 'Fold the older messages into a summary so the context stays small; the most recent lines stay as they are'
+              "
+              (click)="chatStore.compressContext()"
+            >
+              {{ chatStore.compressing() ? 'Compressing…' : 'Compress context' }}
+            </button>
+            <button class="opt" data-testid="clone-chat" (click)="chatStore.cloneCurrentChat()">
+              Clone chat
+            </button>
+            <button
+              class="opt danger"
+              data-testid="delete-chat"
+              (click)="chatStore.deleteCurrentChat()"
+            >
+              Delete chat
+            </button>
+            <div class="sep"></div>
+            <button
+              class="opt"
+              data-testid="chat-switcher"
+              title="Open the list of all chats with a search filter"
+              (click)="chatStore.openChatSwitcher()"
+            >
+              Switch to another chat…
+            </button>
           </div>
         }
       </span>
@@ -412,7 +383,6 @@ export class TopBar implements OnInit, OnDestroy {
   readonly visionMenuOpen = signal(false);
   readonly generatorMenuOpen = signal(false);
   readonly chatMenuOpen = signal(false);
-  readonly chatDotsOpen = signal(false);
   private readonly pictureLibrary = inject(PictureLibraryStore);
   private onDocClick = () => this.closeMenus();
 
@@ -432,7 +402,6 @@ export class TopBar implements OnInit, OnDestroy {
     this.visionMenuOpen.set(false);
     this.generatorMenuOpen.set(false);
     this.chatMenuOpen.set(false);
-    this.chatDotsOpen.set(false);
   }
 
   // The picture browser is a dialog, not a menu: opening it closes the menu it
@@ -503,7 +472,6 @@ export class TopBar implements OnInit, OnDestroy {
       this.modelMenuOpen.set(false);
       this.generatorMenuOpen.set(false);
       this.chatMenuOpen.set(false);
-      this.chatDotsOpen.set(false);
     }
   }
   // The image generators menu (the 🎨 next to the vision chip).
@@ -517,11 +485,10 @@ export class TopBar implements OnInit, OnDestroy {
       this.modelMenuOpen.set(false);
       this.visionMenuOpen.set(false);
       this.chatMenuOpen.set(false);
-      this.chatDotsOpen.set(false);
     }
   }
-  // The chat menu (New chat / the chat list) opens on the chat title in the
-  // header.
+  // The chat menu (the chat management + "Switch to another chat") opens on the
+  // chat title in the header.
   toggleChatMenu(): void {
     const open = !this.chatMenuOpen();
     this.chatMenuOpen.set(open);
@@ -532,21 +499,6 @@ export class TopBar implements OnInit, OnDestroy {
       this.modelMenuOpen.set(false);
       this.visionMenuOpen.set(false);
       this.generatorMenuOpen.set(false);
-      this.chatDotsOpen.set(false);
-    }
-  }
-  // The chat-actions menu (⋮ next to the title): chat settings / clone / delete.
-  toggleChatDots(): void {
-    const open = !this.chatDotsOpen();
-    this.chatDotsOpen.set(open);
-    if (open) {
-      this.menuOpen.set(false);
-      this.characterMenuOpen.set(false);
-      this.userMenuOpen.set(false);
-      this.modelMenuOpen.set(false);
-      this.visionMenuOpen.set(false);
-      this.generatorMenuOpen.set(false);
-      this.chatMenuOpen.set(false);
     }
   }
 
@@ -579,15 +531,6 @@ export class TopBar implements OnInit, OnDestroy {
     return out;
   }
 
-  // The chat rows in the list — pure functions from helpers.ts: the row shows
-  // the title (the name, or the creation date), the hint says who is in it and
-  // when it last spoke.
-  chatTitle(cs: ChatSummary): string {
-    return chatTitleOf(cs);
-  }
-  chatHint(cs: ChatSummary): string {
-    return chatHintOf(this.configStore.characters(), this.configStore.users(), cs);
-  }
   inChat(id: string): boolean {
     return this.chatStore.chat()?.characterIds.includes(id) ?? false;
   }
@@ -597,9 +540,6 @@ export class TopBar implements OnInit, OnDestroy {
   isLastParticipant(id: string): boolean {
     const ids = this.chatStore.chat()?.characterIds ?? [];
     return ids.length > 0 && ids[ids.length - 1] === id;
-  }
-  messageCount(n: number): string {
-    return messageCountLabel(n);
   }
   // The label of a generator row is its server's host:port ("yserver:4240").
   // Two generators of one server read the same address, so the model each points

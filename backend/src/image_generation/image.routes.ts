@@ -21,19 +21,34 @@ export function createImageRouter(
 ): express.Router {
   const router = express.Router();
 
+  const statusPayload = () => ({
+    available: imageGeneration.hasAvailableGenerator(),
+    // What each configured ComfyUI server's comfyui-sillytalk plugin offers:
+    // its models, the sizes behind an orientation, and the files of its model
+    // folders. The settings dialog offers exactly these — the app ships no
+    // workflows and types no file names of its own.
+    comfyUi: imageGeneration.comfyUiCatalogue(),
+    // The languages a picture's description can be written in — the Settings
+    // dialog fills its pick from here, so the list of what the model can be
+    // asked for lives in one place (configuration/PictureLanguage.ts).
+    pictureLanguages: PICTURE_LANGUAGES,
+  });
+
   router.get("/status", (_req, res) => {
-    res.json({
-      available: imageGeneration.hasAvailableGenerator(),
-      // What each configured ComfyUI server's comfyui-sillytalk plugin offers:
-      // its models, the sizes behind an orientation, and the files of its model
-      // folders. The settings dialog offers exactly these — the app ships no
-      // workflows and types no file names of its own.
-      comfyUi: imageGeneration.comfyUiCatalogue(),
-      // The languages a picture's description can be written in — the Settings
-      // dialog fills its pick from here, so the list of what the model can be
-      // asked for lives in one place (configuration/PictureLanguage.ts).
-      pictureLanguages: PICTURE_LANGUAGES,
-    });
+    res.json(statusPayload());
+  });
+
+  // The availability flag is a probe, and a probe can be stale: one that ran
+  // while a server was still booting says "unavailable" for a server that is
+  // up, and nothing re-runs it on its own. The picture menu opens with this
+  // call, so the 🎨 / 📷 items reflect reality instead of the app's boot moment.
+  router.post("/status/refresh", async (_req, res) => {
+    try {
+      await imageGeneration.refreshStatus();
+      res.json(statusPayload());
+    } catch (err) {
+      res.status(500).json({ error: (err as Error).message });
+    }
   });
 
   // There is no "draw this exact prompt" endpoint any more. A picture of this

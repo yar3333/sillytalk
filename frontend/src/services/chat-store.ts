@@ -69,6 +69,9 @@ export class ChatStore {
   // the picture style — no sampling: that belongs to the model entry).
   readonly chatSettingsOpen = signal(false);
 
+  // The "Switch chat" dialog: the list of all chats with a search filter.
+  readonly chatSwitcherOpen = signal(false);
+
   // ---- derived (chat + catalog from ConfigStore) ----
   // The character participants of the chat in priority order (chat.characterIds).
   readonly chatCharacters = computed<Character[]>(() => {
@@ -166,15 +169,6 @@ export class ChatStore {
   readonly chatTitle = computed<string>(() => {
     const c = this.chat();
     return c ? chatTitleOf(c) : '';
-  });
-  // Is it the user's turn to speak: the characters have had their say (the
-  // last line is one of theirs, not an error) and nothing is being generated.
-  // The "draw a picture for my turn" button appears only then.
-  readonly isUserTurn = computed<boolean>(() => {
-    if (this.sending()) return false;
-    const msgs = this.chat()?.messages ?? [];
-    const last = msgs[msgs.length - 1];
-    return last !== undefined && last.role === 'assistant' && !last.error;
   });
   // Who is answering right now (for the indicator under the history): the name
   // and the avatar of the author whose line is being generated; null — the
@@ -709,6 +703,19 @@ export class ChatStore {
 
   closeNewChat(): void {
     this.newChatOpen.set(false);
+  }
+
+  // ---- switch chat (the list of all chats with a search filter) ----
+  // The list is re-read every time the dialog opens, so a chat created or
+  // renamed while it was closed shows up; the list signal is live, so the
+  // refresh lands in the open dialog reactively.
+  openChatSwitcher(): void {
+    this.chatSwitcherOpen.set(true);
+    void this.refreshChats();
+  }
+
+  closeChatSwitcher(): void {
+    this.chatSwitcherOpen.set(false);
   }
 
   // ---- chat settings (name / system addition / picture style) ----

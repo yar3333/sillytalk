@@ -1,5 +1,5 @@
 import { Injectable, computed, inject, signal } from '@angular/core';
-import { ApiService, AppConfig, Character, ComfyUiServerCatalogue, ImageGenerator, LlmModel, Model, PictureLanguage, User } from './api';
+import { ApiService, AppConfig, Character, ComfyUiServerCatalogue, ImageGenStatus, ImageGenerator, LlmModel, Model, PictureLanguage, User } from './api';
 import { UiStore } from './ui-store';
 
 // The entity edit dialogs (character / persona / model / image generator): which
@@ -69,9 +69,7 @@ export class ConfigStore {
         return this.api.imageStatus();
       })
       .then((status) => {
-        this.imageGenAvailable.set(status.available);
-        this.comfyUi.set(status.comfyUi ?? []);
-        this.pictureLanguages.set(status.pictureLanguages ?? []);
+        this.applyImageGenStatus(status);
         return this.api.getCharacters();
       })
       .then((chars) => {
@@ -167,11 +165,28 @@ export class ConfigStore {
         this.config.set(saved);
         return this.api.imageStatus();
       })
-      .then((status) => {
-        this.imageGenAvailable.set(status.available);
-        this.comfyUi.set(status.comfyUi ?? []);
-        this.pictureLanguages.set(status.pictureLanguages ?? []);
-      });
+      .then((status) => this.applyImageGenStatus(status));
+  }
+
+  // Mirrors one answer of the generator status into the signals. Every writer
+  // of the status goes through here (loadAll, putConfigWithStatus and the
+  // menu's re-probe), so the three signals can never disagree.
+  private applyImageGenStatus(status: ImageGenStatus): void {
+    this.imageGenAvailable.set(status.available);
+    this.comfyUi.set(status.comfyUi ?? []);
+    this.pictureLanguages.set(status.pictureLanguages ?? []);
+  }
+
+  // Re-probes the generators on the server and mirrors the fresh answer. The
+  // picture menu fires this when it opens (fire-and-forget): the availability
+  // flag is a probe, and one that ran while a server was still booting says
+  // "unavailable" for a server that is up — the menu re-asking is what keeps
+  // the 🎨 /  items honest. A failed request leaves the last answer in place.
+  refreshImageGenStatus(): void {
+    this.api
+      .refreshImageStatus()
+      .then((status) => this.applyImageGenStatus(status))
+      .catch(() => {});
   }
 
   // ---- the global model picks (the header chips) ----

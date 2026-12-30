@@ -3,6 +3,7 @@ import { TopBar } from '../components/top-bar/top-bar';
 import { MessageList } from '../components/message-list/message-list';
 import { InputPanel } from '../components/input-panel/input-panel';
 import { NewChatDialog } from '../components/new-chat-dialog/new-chat-dialog';
+import { ChatSwitcherDialog } from '../components/chat-switcher-dialog/chat-switcher-dialog';
 import { ChatSettingsDialog } from '../components/chat-settings-dialog/chat-settings-dialog';
 import { Settings } from '../components/settings/settings';
 import { CharacterDialog } from '../components/character-dialog/character-dialog';
@@ -25,6 +26,7 @@ import { PictureLibraryStore } from '../services/picture-library-store';
     MessageList,
     InputPanel,
     NewChatDialog,
+    ChatSwitcherDialog,
     ChatSettingsDialog,
     Settings,
     CharacterDialog,
@@ -71,6 +73,27 @@ import { PictureLibraryStore } from '../services/picture-library-store';
               <button class="icon-btn" (click)="chatStore.closeNewChat()" title="Close">✕</button>
             </div>
             <app-new-chat-dialog />
+          </div>
+        </div>
+      }
+
+      <!-- The "Switch chat" dialog: every chat with a search filter, the open
+           one highlighted. Opened from the chat title's menu. -->
+      @if (chatStore.chatSwitcherOpen()) {
+        <div class="modal-backdrop">
+          <div class="modal modal-sm">
+            <div class="modal-head">
+              <span>Switch chat</span>
+              <button
+                class="icon-btn"
+                data-testid="chat-switcher-close"
+                (click)="chatStore.closeChatSwitcher()"
+                title="Close"
+              >
+                ✕
+              </button>
+            </div>
+            <app-chat-switcher-dialog />
           </div>
         </div>
       }

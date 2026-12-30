@@ -21,6 +21,7 @@ import { MessageRow } from '../components/message-row/message-row';
 import { Settings } from '../components/settings/settings';
 import { GeneratorDialog } from '../components/generator-dialog/generator-dialog';
 import { TopBar } from '../components/top-bar/top-bar';
+import { ChatSwitcherDialog } from '../components/chat-switcher-dialog/chat-switcher-dialog';
 import { ChatSettingsDialog } from '../components/chat-settings-dialog/chat-settings-dialog';
 import { PictureDialog } from '../components/picture-dialog/picture-dialog';
 import { PictureLibraryComponent } from '../components/picture-library/picture-library';
@@ -848,6 +849,9 @@ describe('ConfigStore — the entity CRUD (models / characters / users)', () => 
 const fakeApiForTurnButton = (overrides: Record<string, unknown> = {}) => ({
   getConfig: () => Promise.resolve({ llmModels: {} }),
   imageStatus: () => Promise.resolve({ available: true }),
+  // the menu's re-probe has no endpoint in this fixture; the store swallows
+  // the failure, so the availability the test sets itself stays in place
+  refreshImageStatus: () => Promise.reject(new Error('no probe endpoint here')),
   getCharacters: () => Promise.resolve([]),
   getUsers: () => Promise.resolve([]),
   getChats: () => Promise.resolve<ChatSummary[]>([]),
@@ -884,7 +888,7 @@ const userLine: ChatMessage = {
   timestamp: 1,
 };
 
-describe('ChatStore.isUserTurn — when the 📷 button belongs', () => {
+describe('InputPanel — the 📷 picture-of-the-turn button', () => {
   beforeEach(async () => {
     await TestBed.resetTestingModule();
     await TestBed.configureTestingModule({
@@ -900,34 +904,6 @@ describe('ChatStore.isUserTurn — when the 📷 button belongs', () => {
     TestBed.inject(ConfigStore).imageGenAvailable.set(true);
     return store;
   }
-
-  it('true after the characters answered, false while they still do or the user has the last word', () => {
-    const store = TestBed.inject(ChatStore);
-    store.chat.set(turnChat([]));
-    expect(store.isUserTurn()).toBe(false); // nothing said yet — no turn to draw for
-
-    storeWith(turnChat([userLine, assistantLine]));
-    expect(store.isUserTurn()).toBe(true);
-
-    // the characters are still answering
-    storeWith(turnChat([userLine, assistantLine]), true);
-    expect(store.isUserTurn()).toBe(false);
-
-    // the last line is the user's (their own message, or a card they attached)
-    store.chat.set(turnChat([assistantLine, userLine]));
-    expect(store.isUserTurn()).toBe(false);
-    store.chat.set(
-      turnChat([
-        assistantLine,
-        { id: 'card', role: 'user', kind: 'image', userId: 'u1', text: 'a picture', images: ['x.png'], timestamp: 3 },
-      ]),
-    );
-    expect(store.isUserTurn()).toBe(false);
-
-    // a failed reply is not "the characters had their say"
-    store.chat.set(turnChat([userLine, { ...assistantLine, error: true }]));
-    expect(store.isUserTurn()).toBe(false);
-  });
 
   it('the button asks the server to draw the picture of the turn and applies the placeholder chat back', async () => {
     const api = TestBed.inject(ApiService) as unknown as {
@@ -962,6 +938,10 @@ describe('ChatStore.isUserTurn — when the 📷 button belongs', () => {
     await fixture.whenStable();
 
     const el = fixture.nativeElement as HTMLElement;
+    // the picture controls live in the menu behind the one trigger button
+    const menuButton = el.querySelector('[data-testid=add-menu]') as HTMLButtonElement;
+    menuButton.click();
+    fixture.detectChanges();
     const button = el.querySelector('[data-testid=auto-image]') as HTMLButtonElement;
     expect(button).toBeTruthy();
     button.click();
@@ -982,7 +962,10 @@ describe('ChatStore.isUserTurn — when the 📷 button belongs', () => {
     const fixture = TestBed.createComponent(InputPanel);
     fixture.detectChanges();
     await fixture.whenStable();
-    expect((fixture.nativeElement as HTMLElement).querySelector('[data-testid=auto-image]')).toBeNull();
+    const el = fixture.nativeElement as HTMLElement;
+    (el.querySelector('[data-testid=add-menu]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    expect(el.querySelector('[data-testid=auto-image]')).toBeNull();
     // and the action itself refuses without a chat of its own
     store.chat.set(null);
     expect(() => TestBed.inject(ImageStore).requestTurnImage()).not.toThrow();
@@ -2496,9 +2479,9 @@ describe('The chat title and cloning a chat', () => {
     expect(label.textContent).toContain('Road trip');
   });
 
-  it('the chat-actions menu has Clone chat above Delete chat and opens the copy', async () => {
+  it('the chat menu has the management items above "Switch to another chat" and Clone chat opens the copy', async () => {
     const { store, fixture, el } = renderHeader();
-    (el.querySelector('[data-testid=chat-dots]') as HTMLButtonElement).click();
+    (el.querySelector('[data-testid=chat-date]') as HTMLElement).click();
     fixture.detectChanges();
     const cloneBtn = el.querySelector('[data-testid=clone-chat]') as HTMLButtonElement;
     const deleteBtn = el.querySelector('[data-testid=delete-chat]') as HTMLButtonElement;
@@ -2507,7 +2490,14 @@ describe('The chat title and cloning a chat', () => {
     const items = [...el.querySelectorAll('.dropdown [data-testid]')].map((n) =>
       n.getAttribute('data-testid'),
     );
-    expect(items).toEqual(['chat-settings', 'compress-context', 'clone-chat', 'delete-chat']);
+    expect(items).toEqual([
+      'new-chat',
+      'chat-settings',
+      'compress-context',
+      'clone-chat',
+      'delete-chat',
+      'chat-switcher',
+    ]);
 
     cloneBtn.click();
     await new Promise((r) => setTimeout(r, 0));
@@ -2623,37 +2613,45 @@ describe('The chat title and cloning a chat', () => {
     expect(store.chats().map((c) => c.id)).toEqual(['harbour-talk']);
   });
 
-  it('the chat list rows show the title and keep the characters, the persona and the last message date in the hint', () => {
-    const characters: Character[] = [
-      { id: 'c1', name: 'Alice', description: '' },
-      { id: 'c2', name: 'Bob', description: '' },
-    ];
-    const users: User[] = [{ id: 'u1', name: 'Carol', description: '' }];
+});
+
+describe('ChatSwitcherDialog — the chat list with its filter', () => {
+  const characters: Character[] = [
+    { id: 'c1', name: 'Alice', description: '' },
+    { id: 'c2', name: 'Bob', description: '' },
+  ];
+  const users: User[] = [{ id: 'u1', name: 'Carol', description: '' }];
+  const lastMessage = new Date(2026, 8, 28, 19, 46).getTime();
+  const named: ChatSummary = {
+    id: 'ch-named',
+    name: 'Road trip',
+    createdAt: CHAT_CREATED_AT,
+    characterIds: ['c1', 'c2'],
+    userId: 'u1',
+    messageCount: 7,
+    lastMessageAt: lastMessage,
+  };
+  const nameless: ChatSummary = { ...named, id: 'ch-nameless', name: undefined };
+
+  beforeEach(async () => {
+    await TestBed.resetTestingModule();
+    await TestBed.configureTestingModule({
+      imports: [ChatSwitcherDialog],
+      providers: [{ provide: ApiService, useValue: fakeApiForTurnButton() }],
+    }).compileComponents();
     TestBed.inject(ConfigStore).characters.set(characters);
     TestBed.inject(ConfigStore).users.set(users);
-    const lastMessage = new Date(2026, 8, 28, 19, 46).getTime();
-    const named: ChatSummary = {
-      id: 'ch-named',
-      name: 'Road trip',
-      createdAt: CHAT_CREATED_AT,
-      characterIds: ['c1', 'c2'],
-      userId: 'u1',
-      messageCount: 7,
-      lastMessageAt: lastMessage,
-    };
-    const nameless: ChatSummary = { ...named, id: 'ch-nameless', name: undefined };
-
     const store = TestBed.inject(ChatStore);
-    store.chat.set(turnChat([]));
+    store.chat.set({ ...turnChat([]), id: 'ch-nameless' });
     store.chats.set([named, nameless]);
-    const fixture = TestBed.createComponent(TopBar);
+  });
+
+  it('the rows show the title and keep the characters, the persona and the last message date in the hint', () => {
+    const fixture = TestBed.createComponent(ChatSwitcherDialog);
     fixture.detectChanges();
     const el = fixture.nativeElement as HTMLElement;
-    // the list renders inside the chat menu
-    (el.querySelector('[data-testid=chat-date]') as HTMLElement).click();
-    fixture.detectChanges();
 
-    const rows = [...el.querySelectorAll('.chat-list .opt')] as HTMLButtonElement[];
+    const rows = [...el.querySelectorAll('[data-testid=chat-switcher-row]')] as HTMLButtonElement[];
     expect(rows).toHaveLength(2);
     // a named chat: its name on the row, the rest in the hint
     expect(rows[0].textContent).toContain('Road trip');
@@ -2663,6 +2661,67 @@ describe('The chat title and cloning a chat', () => {
     // a nameless chat is titled by its creation date; the hint is the same
     expect(rows[1].textContent).toContain('03/08/2026');
     expect(rows[1].getAttribute('title')).toBe('Alice +1 / Carol · 28/09/2026, 19:46');
+  });
+
+  it('the open chat is highlighted with the "current" mark', () => {
+    const fixture = TestBed.createComponent(ChatSwitcherDialog);
+    fixture.detectChanges();
+    const el = fixture.nativeElement as HTMLElement;
+
+    const rows = [...el.querySelectorAll('[data-testid=chat-switcher-row]')] as HTMLButtonElement[];
+    expect(rows[0].className).not.toContain('active');
+    expect(rows[1].className).toContain('active');
+    expect(rows[1].textContent).toContain('current');
+  });
+
+  it('the filter is an AND over its words, matched in the title and the id', () => {
+    const fixture = TestBed.createComponent(ChatSwitcherDialog);
+    fixture.detectChanges();
+    const el = fixture.nativeElement as HTMLElement;
+    const input = el.querySelector('[data-testid=chat-switcher-filter]') as HTMLInputElement;
+
+    const filter = (value: string): HTMLButtonElement[] => {
+      input.value = value;
+      input.dispatchEvent(new Event('input'));
+      fixture.detectChanges();
+      return [...el.querySelectorAll('[data-testid=chat-switcher-row]')] as HTMLButtonElement[];
+    };
+
+    expect(filter('road')).toHaveLength(1);
+    expect(filter('ROAD')).toHaveLength(1);
+    // the id matches too (a nameless chat is found by its id)
+    expect(filter('ch-nameless')).toHaveLength(1);
+    // every word has to be found
+    expect(filter('road nameless')).toHaveLength(0);
+    expect(filter('nothing here')).toHaveLength(0);
+    expect(el.querySelector('[data-testid=chat-switcher-empty]')).toBeTruthy();
+    // clearing the filter brings the whole list back
+    expect(filter('')).toHaveLength(2);
+  });
+
+  it('clicking the open chat only closes the dialog; clicking another one opens it', async () => {
+    const store = TestBed.inject(ChatStore);
+    const opened: string[] = [];
+    const api = TestBed.inject(ApiService) as unknown as { getChat: (id: string) => Promise<Chat> };
+    api.getChat = (id: string) => {
+      opened.push(id);
+      return Promise.resolve({ ...turnChat([]), id });
+    };
+    const fixture = TestBed.createComponent(ChatSwitcherDialog);
+    fixture.detectChanges();
+    const el = fixture.nativeElement as HTMLElement;
+    const rows = [...el.querySelectorAll('[data-testid=chat-switcher-row]')] as HTMLButtonElement[];
+
+    rows[1].click(); // the open chat: no fetch, the dialog just closes
+    expect(opened).toEqual([]);
+    expect(store.chatSwitcherOpen()).toBe(false);
+
+    store.chatSwitcherOpen.set(true);
+    rows[0].click();
+    expect(opened).toEqual(['ch-named']);
+    expect(store.chatSwitcherOpen()).toBe(false);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(store.chat()?.id).toBe('ch-named');
   });
 });
 
