@@ -81,7 +81,7 @@ import { PictureLibraryStore } from '../services/picture-library-store';
            one highlighted. Opened from the chat title's menu. -->
       @if (chatStore.chatSwitcherOpen()) {
         <div class="modal-backdrop">
-          <div class="modal modal-sm">
+          <div class="modal modal-chat-switcher">
             <div class="modal-head">
               <span>Switch chat</span>
               <button

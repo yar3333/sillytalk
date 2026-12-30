@@ -115,10 +115,18 @@
   }
 }
 
-/* The "Chat settings" dialog: ~1.5x the "New chat" width — the system-prompt
-   textarea wants the room. */
+/* The "Chat settings" dialog: double the "New chat" width — the system-prompt
+   textarea and the ID field want the room on a desktop. max-width only binds
+   on screens wide enough for it, so a phone keeps the full-bleed column. */
 .modal-chat-settings {
-  max-width: 540px;
+  max-width: 1080px;
+}
+
+/* The "Switch chat" dialog: double the "New chat" width too — a list of chat
+   rows with a filter reads better wide, and the rows carry a hint and a
+   message count beside the title. */
+.modal-chat-switcher {
+  max-width: 720px;
 }
 
 /* The picture browser: a grid of tiles as wide as the shell can give them,
